@@ -1,0 +1,28 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!-- Virtual Display Driver settings for DuoHelper: one monitor, with sizes
+     DuoDesk asks for, at two pixels to a point. DuoHelper adds a size here when the phone wants a new one. -->
+<vdd_settings>
+    <monitors><count>1</count></monitors>
+    <gpu><friendlyname>default</friendlyname></gpu>
+    <global><g_refresh_rate>60</g_refresh_rate></global>
+    <resolutions>
+        <resolution><width>2004</width><height>2852</height><refresh_rate>120</refresh_rate></resolution>
+        <resolution><width>2852</width><height>2004</height><refresh_rate>120</refresh_rate></resolution>
+        <resolution><width>1672</width><height>2376</height><refresh_rate>120</refresh_rate></resolution>
+        <resolution><width>2376</width><height>1672</height><refresh_rate>120</refresh_rate></resolution>
+        <resolution><width>1336</width><height>1900</height><refresh_rate>120</refresh_rate></resolution>
+        <resolution><width>1900</width><height>1336</height><refresh_rate>120</refresh_rate></resolution>
+        <resolution><width>1396</width><height>2032</height><refresh_rate>120</refresh_rate></resolution>
+        <resolution><width>2032</width><height>1396</height><refresh_rate>120</refresh_rate></resolution>
+        <resolution><width>1200</width><height>1744</height><refresh_rate>120</refresh_rate></resolution>
+        <resolution><width>1744</width><height>1200</height><refresh_rate>120</refresh_rate></resolution>
+        <resolution><width>1600</width><height>2328</height><refresh_rate>120</refresh_rate></resolution>
+        <resolution><width>2328</width><height>1600</height><refresh_rate>120</refresh_rate></resolution>
+        <resolution><width>1280</width><height>720</height><refresh_rate>60</refresh_rate></resolution>
+        <resolution><width>1920</width><height>1080</height><refresh_rate>60</refresh_rate></resolution>
+        <resolution><width>2560</width><height>1440</height><refresh_rate>60</refresh_rate></resolution>
+    </resolutions>
+    <logging><SendLogsThroughPipe>false</SendLogsThroughPipe><logging>false</logging><debuglogging>false</debuglogging></logging>
+    <colour><SDR10bit>false</SDR10bit><HDRPlus>false</HDRPlus><ColourFormat>RGB</ColourFormat></colour>
+    <cursor><HardwareCursor>false</HardwareCursor></cursor>
+</vdd_settings>

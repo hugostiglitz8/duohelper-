@@ -1,0 +1,7 @@
+{
+  "uuid": "duohelper@hugostiglitz8.github.io",
+  "name": "DuoHelper",
+  "description": "Lets the DuoHelper service list and switch apps, and tells it whether a text field has the focus.",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "url": "https://github.com/hugostiglitz8/duohelper-"
+}
