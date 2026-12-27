@@ -1,6 +1,6 @@
 [package]
 name = "duohelper"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2021"
 description = "DuoDesk's helper for Windows and Linux computers: app switcher, auto keyboard, phone-sized screen"
 license = "AGPL-3.0"

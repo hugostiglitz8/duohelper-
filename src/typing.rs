@@ -383,14 +383,22 @@ impl<F: Fields> Typist<F> {
         // An app may be busy with the text, and not answer.
         let start = Instant::now();
         let text: Vec<char> = text.chars().collect();
+        let mut seen = false;
         while start.elapsed() < Duration::from_millis(1500) {
             let Some(now) = self.f.selection(id) else {
                 pause(40);
                 continue;
             };
+            // A slow app may still move it after that, so look twice.
             if now == (at, at) {
-                return;
+                if seen {
+                    return;
+                }
+                seen = true;
+                pause(80);
+                continue;
             }
+            seen = false;
             let now = now.1;
             let (a, b) = (now.min(at), now.max(at).min(text.len()));
             // One press for a whole letter.
