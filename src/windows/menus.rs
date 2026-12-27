@@ -96,6 +96,7 @@ fn classic_inside(h: i64, menu: isize, i: u32) -> Option<Rows> {
     let tell = |m, w: usize, l: isize| unsafe {
         SendMessageTimeoutW(window(h), m, WPARAM(w), LPARAM(l), SMTO_ABORTIFHUNG, 300, None);
     };
+    tell(WM_INITMENU, unsafe { GetMenu(window(h)) }.0 as usize, 0);
     tell(WM_INITMENUPOPUP, sub.0 as usize, i as isize);
     let rows = classic_rows(h, sub.0 as isize);
     tell(WM_UNINITMENUPOPUP, sub.0 as usize, 0);

@@ -104,6 +104,7 @@ jobs:
       - name: The open phone, and the phone as a remote
         if: success() || failure()
         run: |
+          Stop-Process -Name notepad -Force -ErrorAction SilentlyContinue
           Start-Process notepad; Start-Sleep 3
           python windows/unfolded.py
           Stop-Process -Name notepad -Force -ErrorAction SilentlyContinue

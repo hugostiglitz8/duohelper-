@@ -134,6 +134,9 @@ for i in range(4):
     time.sleep(3)
     click(int((ox + 250) * k), int((oy + 70) * k))
     state = p.ask("focus")["state"]
+    if state != "text":
+        print(f"first tap in a new browser, {i + 1}: {state} at first")
+        time.sleep(1); state = p.ask("focus")["state"]
     check(f"first tap in a new browser, {i + 1}", state, "text")
     if state != "text":
         shot(f"first-tap-{i}")

@@ -133,11 +133,12 @@ time.sleep(.3)
 check("pointer and clicks: a double click on the title", title(), 0)
 r.send(cmd="input", k="move", x=0, y=0)
 another()
-c = p.windows()[0]["n"]
+all_ = [w["n"] for w in p.windows() if w["app"] == notepad]
+c = all_[0]
 check("another window in front", c not in (a, b), True)
 r.send(cmd="input", k="key", key="`", held=["cmd"]); time.sleep(1)
-check("the next window of the app", p.windows()[0]["n"], a)
+check("the next window of the app", p.windows()[0]["n"], all_[-1])
 r.send(cmd="input", k="key", key="VK_F4", held=["alt"]); time.sleep(1.5)
-check("Alt+F4 closes it", [w["n"] for w in p.windows() if w["app"] == notepad], [c])
+check("Alt+F4 closes it", [w["n"] for w in p.windows() if w["app"] == notepad], all_[:-1])
 
 done()

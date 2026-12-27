@@ -85,6 +85,13 @@ check("closed", p.ask("context")["ok"], False)
 m = menu(); own = titles(m)
 more = next((i for t, i in own.items() if "Settings" in t), None)
 check("Edge's own menu", bool(more), True)
+if not more:
+    subprocess.run(["powershell", "-NoProfile", "-Command", """
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$A=[Windows.Automation.AutomationElement]
+$w=$A::RootElement.FindFirst('Children',(New-Object Windows.Automation.PropertyCondition($A::ClassNameProperty,'Chrome_WidgetWin_1')))
+$c=New-Object Windows.Automation.OrCondition(@('Button','MenuItem','SplitButton' | % { New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty,[Windows.Automation.ControlType]::$_) }))
+$w.FindAll('Descendants',$c) | % { $_.Current.ControlType.ProgrammaticName+' | '+$_.Current.Name+' | '+$_.Current.IsOffscreen+' | '+(($_.GetSupportedPatterns() | % ProgrammaticName) -join ',') }"""])
 if more:
     inner = titles(menu(more["i"], pid=m["pid"]))
     check("and what is in it", any("window" in t for t in inner), True)
