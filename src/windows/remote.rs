@@ -35,7 +35,7 @@ fn button(b: u8, down: bool) -> INPUT {
     }, 0)
 }
 
-pub fn key(k: VIRTUAL_KEY, down: bool) -> INPUT {
+fn key(k: VIRTUAL_KEY, down: bool) -> INPUT {
     // Without it these are the ones of the number pad, and Shift does nothing.
     let far = [
         VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_HOME, VK_END, VK_PRIOR, VK_NEXT, VK_INSERT, VK_DELETE, VK_DIVIDE, VK_LWIN,
@@ -62,7 +62,7 @@ fn holding(held: Mods, what: Vec<INPUT>) {
     send(&keys);
 }
 
-fn tap(k: VIRTUAL_KEY, held: Mods) {
+pub fn tap(k: VIRTUAL_KEY, held: Mods) {
     holding(held, vec![key(k, true), key(k, false)]);
 }
 

@@ -85,6 +85,8 @@ jobs:
     needs: build
     runs-on: windows-2025
     timeout-minutes: 30
+    env:
+      PYTHONUTF8: 1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -104,6 +106,14 @@ jobs:
         run: |
           Start-Process notepad; Start-Sleep 3
           python windows/unfolded.py
+          Stop-Process -Name notepad -Force -ErrorAction SilentlyContinue
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Typing
+        if: success() || failure()
+        run: python windows/typing.py
+      - name: Menus
+        if: success() || failure()
+        run: python windows/menus.py
       - name: Borrow another program's virtual monitor
         if: success() || failure()
         run: python windows/borrowed.py

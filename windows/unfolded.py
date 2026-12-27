@@ -3,44 +3,9 @@ to duohelper.exe, so it also runs from outside, against Wine:
 python3 unfolded.py "command that opens another Notepad", since Wine can't do that
 for the phone. Expects a Notepad window.
 """
-import json, socket, subprocess, sys, time
+import subprocess, sys, time
 
-failed = []
-
-
-class Phone:
-    def __init__(self, **first):
-        self.s = socket.create_connection(("127.0.0.1", 47653))
-        self.s.settimeout(20)
-        self.f = self.s.makefile("rw", encoding="utf-8", newline="\n")
-        self.last = {}
-        self.send(duo=1, **first)
-        self.read("hello")
-
-    def send(self, **k):
-        self.f.write(json.dumps(k) + "\n")
-        self.f.flush()
-
-    def read(self, kind):
-        while True:
-            m = json.loads(self.f.readline())
-            self.last[m["type"]] = m
-            if m["type"] == kind:
-                return m
-
-    def ask(self, cmd, **k):
-        self.send(cmd=cmd, **k)
-        return self.read(cmd)
-
-    def windows(self):
-        return self.ask("windows", pictures=False)["windows"]
-
-
-def check(what, got, want):
-    ok = got == want
-    print("ok  " if ok else "FAIL", what, "->", got, "" if ok else f"(wanted {want})", flush=True)
-    if not ok:
-        failed.append(what)
+from phone import Phone, check, done
 
 
 def move(answer=None, **k):
@@ -175,5 +140,4 @@ check("the next window of the app", p.windows()[0]["n"], a)
 r.send(cmd="input", k="key", key="VK_F4", held=["alt"]); time.sleep(1.5)
 check("Alt+F4 closes it", [w["n"] for w in p.windows() if w["app"] == notepad], [c])
 
-print("FAILED: " + ", ".join(failed) if failed else "ALL OK")
-sys.exit(bool(failed))
+done()

@@ -18,7 +18,7 @@ fn boxes(h: HWND) -> Option<(RECT, RECT)> {
     Some((all, seen))
 }
 
-fn main_screen() -> (HMONITOR, MONITORINFO) {
+pub fn main_screen() -> (HMONITOR, MONITORINFO) {
     let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     unsafe {
         let screen = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
@@ -39,7 +39,7 @@ pub fn main_scale() -> i32 {
 }
 
 /// Every window that can be seen, front to back.
-fn all() -> Vec<HWND> {
+pub fn all() -> Vec<HWND> {
     unsafe extern "system" fn each(h: HWND, out: LPARAM) -> windows::core::BOOL {
         unsafe {
             if IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() {
@@ -54,7 +54,7 @@ fn all() -> Vec<HWND> {
 }
 
 /// A menu, or a dialog of the window behind it.
-fn pops_up(h: HWND, front: HWND) -> bool {
+pub fn pops_up(h: HWND, front: HWND) -> bool {
     unsafe {
         let look = WINDOW_EX_STYLE(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32);
         let mut cloaked = 0u32;

@@ -12,12 +12,18 @@
 
 #[path = "windows/desk.rs"]
 mod desk;
+#[path = "windows/fields.rs"]
+mod fields;
+#[path = "windows/menus.rs"]
+mod menus;
 #[path = "windows/remote.rs"]
 mod remote;
 
 use crate::desk::Desk;
 use crate::remote::Act;
 use crate::server::{App, AppList, Focus, Front, Host, OnPicture, Picture, Posture, Window};
+use crate::typing::OnAnswer;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::os::windows::io::IntoRawHandle;
 use std::sync::mpsc::{channel, Sender};
@@ -63,7 +69,7 @@ pub fn init() {
     }
 }
 
-pub fn new() -> Windows {
+fn automation() -> Option<IUIAutomation> {
     let uia = unsafe { CoCreateInstance::<_, IUIAutomation>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) }
         .map_err(|e| eprintln!("duohelper: no UI Automation: {e}"))
         .ok();
@@ -74,8 +80,17 @@ pub fn new() -> Windows {
             let _ = u.SetTransactionTimeout(400);
         }
     }
+    uia
+}
+
+pub fn new() -> Windows {
+    let uia = automation();
+    let typist = crate::typing::typist(fields::WindowsFields::start);
+    let menus = crate::menus::reader(menus::WindowsMenus::start);
     Windows {
         uia,
+        typist,
+        menus,
         names: HashMap::new(),
         windows: HashMap::new(),
         programs: HashMap::new(),
@@ -118,6 +133,8 @@ const LEAVING: Duration = Duration::from_secs(2);
 
 pub struct Windows {
     uia: Option<IUIAutomation>,
+    typist: Sender<(Value, OnAnswer)>,
+    menus: Sender<(Value, OnAnswer)>,
     names: HashMap<String, String>,
     /// The frontmost window of each app.
     windows: HashMap<String, HWND>,
@@ -272,7 +289,7 @@ impl Host for Windows {
             f.extend(["dock", "dock-while"]);
         }
         if self.uia.is_some() {
-            f.push("focus");
+            f.extend(["focus", "enter", "escape", "caret", "arrows", "text", "context", "menus"]);
         }
         if screens::phone_screen().is_ok() {
             f.push("fit");
@@ -551,6 +568,14 @@ impl Host for Windows {
         Some((self, desk::main_scale()))
     }
 
+    fn typing(&mut self, ask: Value, answer: OnAnswer) {
+        let _ = self.typist.send((ask, answer));
+    }
+
+    fn menus(&mut self, ask: Value, answer: OnAnswer) {
+        let _ = self.menus.send((ask, answer));
+    }
+
     fn remote(&mut self, act: Act) {
         if act != Act::NextWindow {
             return self.pad.act(act);
@@ -638,7 +663,7 @@ fn takes_text(el: &IUIAutomationElement) -> bool {
         }
         let class = el.CurrentClassName().map(|s| s.to_string()).unwrap_or_default();
         // Terminals look like read-only text.
-        if ["TermControl", "ConsoleWindowClass", "mintty", "PuTTY", "VirtualConsoleClass"].contains(&class.as_str()) {
+        if fields::is_terminal(&class) {
             return true;
         }
         let has = |id| el.GetCurrentPattern(id).is_ok();

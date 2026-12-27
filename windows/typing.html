@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>typing</title>
+<style>body{font:16px sans-serif} *{margin:4px} textarea,[contenteditable]{width:500px;height:120px;border:1px solid;display:block}</style>
+<input id="line" placeholder="Search here" autofocus size="40">
+<textarea id="area" placeholder="Tell us more"></textarea>
+<input id="pass" type="password">
+<div id="rich" contenteditable></div>
+<script>
+const $ = id => document.getElementById(id);
+let entered = 0;
+$('line').onkeydown = e => { if (e.key === 'Enter') entered++; };
+setInterval(() => document.title = 'typing ' + JSON.stringify(
+    [$('line').value, $('area').value, $('pass').value.length, $('rich').innerText.trim(), entered]), 100);
+$('line').focus();
+</script>

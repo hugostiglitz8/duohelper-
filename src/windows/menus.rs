@@ -1,0 +1,420 @@
+//! Menus, for menus.rs. The classic bar under a title can be read and pressed
+//! without opening it. All others are read through UI Automation.
+
+use super::fields::{Control, WindowsFields};
+use super::remote::tap;
+use super::*;
+use crate::menus::{Icon, Menus, Row};
+use crate::remote::Mods;
+use std::collections::VecDeque;
+
+const MOST_ROWS: usize = 120;
+
+#[derive(Clone)]
+pub enum Id {
+    /// Its window, menu, and place in it.
+    Classic(i64, isize, u32),
+    Ui(Control),
+    /// What any window can do.
+    Own(i64, Own),
+    Line,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Own {
+    All,
+    Minimize,
+    Size,
+    New,
+    Close,
+}
+
+type Rows = Vec<Row<Id>>;
+
+pub struct WindowsMenus {
+    uia: IUIAutomation,
+    fields: WindowsFields,
+    /// Something is open on the screen because of us or a right click.
+    open: bool,
+    /// Buttons that turned out to open something else than a menu.
+    others: HashSet<(String, String)>,
+}
+
+/// "&Save\tCtrl+S"
+fn split(text: &str) -> (String, String) {
+    let (title, key) = text.split_once('\t').unwrap_or((text, ""));
+    let title = title.replace("&&", "\u{1}").replace('&', "").replace('\u{1}', "&");
+    (title.trim().to_string(), key.trim().to_string())
+}
+
+fn line() -> Row<Id> {
+    Row { id: Id::Line, title: String::new(), key: String::new(), tick: false, on: false, sub: false }
+}
+
+fn plain(id: Id, title: &str) -> Row<Id> {
+    Row { id, title: title.into(), key: String::new(), tick: false, on: true, sub: false }
+}
+
+// ---------------------------------------------------------------- the classic bar
+
+fn classic_row(h: i64, menu: isize, i: u32) -> Option<Row<Id>> {
+    let mut text = [0u16; 260];
+    let mut m = MENUITEMINFOW {
+        cbSize: size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_FTYPE | MIIM_STATE | MIIM_STRING | MIIM_SUBMENU,
+        dwTypeData: PWSTR(text.as_mut_ptr()),
+        cch: text.len() as u32,
+        ..Default::default()
+    };
+    unsafe { GetMenuItemInfoW(HMENU(menu as *mut _), i, true, &mut m) }.ok()?;
+    if m.fType.contains(MFT_SEPARATOR) {
+        return Some(line());
+    }
+    let (title, key) = split(&wide(&text));
+    let state = m.fState;
+    // Those that the app draws have no text we could read.
+    (!title.is_empty()).then(|| Row {
+        id: Id::Classic(h, menu, i),
+        title, key,
+        tick: state.contains(MFS_CHECKED),
+        on: !state.contains(MFS_DISABLED),
+        sub: !m.hSubMenu.is_invalid(),
+    })
+}
+
+fn classic_rows(h: i64, menu: isize) -> Rows {
+    let n = unsafe { GetMenuItemCount(Some(HMENU(menu as *mut _))) }.max(0) as u32;
+    (0..n.min(MOST_ROWS as u32)).filter_map(|i| classic_row(h, menu, i)).collect()
+}
+
+/// Apps only bring a menu up to date when it opens, so we say that it does.
+fn classic_inside(h: i64, menu: isize, i: u32) -> Option<Rows> {
+    let sub = unsafe { GetSubMenu(HMENU(menu as *mut _), i as i32) };
+    if sub.is_invalid() {
+        return None;
+    }
+    let tell = |m, w: usize, l: isize| unsafe {
+        SendMessageTimeoutW(window(h), m, WPARAM(w), LPARAM(l), SMTO_ABORTIFHUNG, 300, None);
+    };
+    tell(WM_INITMENUPOPUP, sub.0 as usize, i as isize);
+    let rows = classic_rows(h, sub.0 as isize);
+    tell(WM_UNINITMENUPOPUP, sub.0 as usize, 0);
+    Some(rows)
+}
+
+fn classic_press(h: i64, menu: isize, i: u32) -> bool {
+    let m = HMENU(menu as *mut _);
+    unsafe {
+        let mut about = MENUINFO { cbSize: size_of::<MENUINFO>() as u32, fMask: MIM_STYLE, ..Default::default() };
+        let by_place = GetMenuInfo(m, &mut about).is_ok() && about.dwStyle.contains(MNS_NOTIFYBYPOS);
+        let id = GetMenuItemID(m, i as i32);
+        // Doesn't wait: it may open a dialog.
+        if by_place {
+            PostMessageW(Some(window(h)), WM_MENUCOMMAND, WPARAM(i as usize), LPARAM(menu)).is_ok()
+        } else {
+            id != u32::MAX && PostMessageW(Some(window(h)), WM_COMMAND, WPARAM(id as usize & 0xffff), LPARAM(0)).is_ok()
+        }
+    }
+}
+
+// ----------------------------------------------------------------------- the rest
+
+impl WindowsMenus {
+    pub fn start() -> Option<WindowsMenus> {
+        let fields = WindowsFields::start()?;
+        Some(WindowsMenus { uia: automation()?, fields, open: false, others: HashSet::new() })
+    }
+
+    /// With everything we ask of a row, all at once.
+    fn children(&self, el: &IUIAutomationElement) -> Vec<IUIAutomationElement> {
+        let all = || unsafe {
+            let cache = self.uia.CreateCacheRequest().ok()?;
+            for p in [UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_AcceleratorKeyPropertyId, UIA_IsEnabledPropertyId,
+                UIA_IsOffscreenPropertyId, UIA_IsExpandCollapsePatternAvailablePropertyId, UIA_ExpandCollapseExpandCollapseStatePropertyId,
+                UIA_ToggleToggleStatePropertyId, UIA_LegacyIAccessibleStatePropertyId, UIA_AutomationIdPropertyId] {
+                cache.AddProperty(p).ok()?;
+            }
+            let all = el.FindAllBuildCache(TreeScope_Children, &self.uia.ControlViewCondition().ok()?, &cache).ok()?;
+            Some((0..all.Length().ok()?.min(400)).filter_map(|i| all.GetElement(i).ok()).collect())
+        };
+        all().unwrap_or_default()
+    }
+
+    /// Whether another menu opens from there.
+    fn opens(el: &IUIAutomationElement) -> bool {
+        unsafe {
+            let state = el.GetCachedPropertyValue(UIA_ExpandCollapseExpandCollapseStatePropertyId);
+            let has = el.GetCachedPropertyValue(UIA_IsExpandCollapsePatternAvailablePropertyId);
+            has.is_ok_and(|h| bool::try_from(&h).unwrap_or(false))
+                && state.is_ok_and(|s| i32::try_from(&s).unwrap_or(3) != ExpandCollapseState_LeafNode.0)
+        }
+    }
+
+    fn row(&self, el: IUIAutomationElement) -> Option<Row<Id>> {
+        unsafe {
+            let (title, mut key) = split(&el.CachedName().ok()?.to_string());
+            if key.is_empty() {
+                key = el.CachedAcceleratorKey().map(|k| k.to_string()).unwrap_or_default();
+            }
+            let number = |p| el.GetCachedPropertyValue(p).ok().and_then(|v| i32::try_from(&v).ok()).unwrap_or(0);
+            const CHECKED: i32 = 0x10;
+            let tick = number(UIA_ToggleToggleStatePropertyId) == ToggleState_On.0
+                || number(UIA_LegacyIAccessibleStatePropertyId) & CHECKED != 0;
+            let on = el.CachedIsEnabled().map_or(true, |b| b.as_bool());
+            let sub = Self::opens(&el);
+            (!title.is_empty()).then_some(())?;
+            Some(Row { id: Id::Ui(self.fields.control(el)?), title, key, tick, on, sub })
+        }
+    }
+
+    /// What is in a menu, however deep the app has put it.
+    fn rows(&self, menu: &IUIAutomationElement) -> Rows {
+        let end = Instant::now() + Duration::from_millis(1500);
+        let (mut out, mut look) = (vec![], self.children(menu));
+        look.reverse();
+        while let Some(el) = look.pop() {
+            if out.len() >= MOST_ROWS || Instant::now() > end {
+                break;
+            }
+            match unsafe { el.CachedControlType() }.unwrap_or_default() {
+                t if t == UIA_MenuItemControlTypeId => out.extend(self.row(el)),
+                t if t == UIA_SeparatorControlTypeId => out.push(line()),
+                _ => look.extend(self.children(&el).into_iter().rev()),
+            }
+        }
+        out
+    }
+
+    /// The menus open now, each in a window of its own, the newest first.
+    fn all_open(&self) -> Vec<Control> {
+        let front = unsafe { GetForegroundWindow() };
+        let mut out: Vec<Control> = vec![];
+        for h in desk::all() {
+            if ["Shell_TrayWnd", "Progman", "WorkerW", "DuoHelperOutline"].contains(&class_name(h).as_str())
+                || unsafe { in_alt_tab(h) } || !desk::pops_up(h, front) {
+                continue;
+            }
+            let Ok(el) = (unsafe { self.uia.ElementFromHandle(h) }) else { continue };
+            if self.rows(&el).iter().any(|r| !r.title.is_empty()) {
+                out.extend(self.fields.control(el));
+            }
+        }
+        out.extend(self.focused_menu().filter(|m| !out.contains(m) && out.is_empty()));
+        out
+    }
+
+    /// Some apps draw theirs in their own window.
+    fn focused_menu(&self) -> Option<Control> {
+        unsafe {
+            let up = self.uia.ControlViewWalker().ok()?;
+            let mut at = self.uia.GetFocusedElement().ok()?;
+            let mut found = None;
+            for _ in 0..12 {
+                let kind = at.CurrentControlType().ok()?;
+                if kind == UIA_MenuControlTypeId {
+                    found = Some(at.clone());
+                } else if kind == UIA_WindowControlTypeId || kind == UIA_MenuBarControlTypeId {
+                    break;
+                }
+                let Ok(next) = up.GetParentElement(&at) else { break };
+                at = next;
+            }
+            self.fields.control(found?)
+        }
+    }
+
+    /// Like a click on it. False if it can't be clicked.
+    fn act(&self, el: &IUIAutomationElement) -> bool {
+        // One that opens a dialog may not answer in time.
+        let done = |r: windows::core::Result<()>| r.map_or_else(|e| e.code().0 as u32 == 0x8013_1505, |_| true);
+        unsafe {
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
+                return done(p.Invoke());
+            }
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+                return done(p.Toggle());
+            }
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) {
+                return done(p.Select());
+            }
+            el.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId)
+                .is_ok_and(|p| done(p.DoDefaultAction()))
+        }
+    }
+
+    fn expand(&self, el: &IUIAutomationElement) -> bool {
+        let p = unsafe { el.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId) };
+        p.is_ok_and(|p| unsafe { p.Expand() }.is_ok()) || self.act(el)
+    }
+
+    /// The menu bar in the window, or else the buttons in it that open menus.
+    fn bar_in(&self, h: HWND, program: &str) -> Rows {
+        let Ok(w) = (unsafe { self.uia.ElementFromHandle(h) }) else { return vec![] };
+        let end = Instant::now() + Duration::from_millis(1200);
+        let (mut buttons, mut look) = (vec![], VecDeque::from(self.children(&w)));
+        while let Some(el) = look.pop_front() {
+            if Instant::now() > end {
+                break;
+            }
+            let kind = unsafe { el.CachedControlType() }.unwrap_or_default();
+            let on = unsafe { el.CachedIsEnabled() }.is_ok_and(|b| b.as_bool());
+            let off_screen = unsafe { el.CachedIsOffscreen() }.is_ok_and(|b| b.as_bool());
+            if kind == UIA_MenuBarControlTypeId {
+                // Not the one behind the icon in the title bar.
+                let id = unsafe { el.CachedAutomationId() }.map(|s| s.to_string()).unwrap_or_default();
+                let rows = if id == "SystemMenuBar" { vec![] } else { self.rows(&el) };
+                if rows.iter().any(|r| !r.title.is_empty()) {
+                    return rows.into_iter().filter(|r| !r.title.is_empty()).map(|r| Row { sub: true, ..r }).collect();
+                }
+            } else if kind == UIA_DocumentControlTypeId || kind == UIA_TitleBarControlTypeId || off_screen {
+                continue;
+            } else if [UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_MenuItemControlTypeId].contains(&kind) {
+                if on && Self::opens(&el) {
+                    buttons.extend(self.row(el).map(|r| Row { sub: !self.others.contains(&(program.into(), r.title.clone())), ..r }));
+                }
+            } else {
+                look.extend(self.children(&el));
+            }
+        }
+        buttons.truncate(6);
+        buttons
+    }
+
+    fn program(&self) -> String {
+        app_id(unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) }).unwrap_or_default()
+    }
+
+    fn escape(&self) {
+        tap(VK_ESCAPE, Mods::default());
+    }
+}
+
+impl Menus for WindowsMenus {
+    type Id = Id;
+
+    fn opened(&mut self) -> Option<Rows> {
+        let menu = self.all_open().into_iter().next()?;
+        self.open = true;
+        Some(self.rows(&menu.el))
+    }
+
+    fn inside(&mut self, row: &Row<Id>) -> Option<(Rows, bool)> {
+        let c = match &row.id {
+            Id::Classic(h, menu, i) => return Some((classic_inside(*h, *menu, *i)?, false)),
+            Id::Own(h, Own::All) => {
+                let big = unsafe { IsZoomed(window(*h)) }.as_bool();
+                let row = |what, title| plain(Id::Own(*h, what), title);
+                return Some((vec![
+                    row(Own::Minimize, "Minimize"), row(Own::Size, if big { "Restore" } else { "Maximize" }),
+                    line(), row(Own::New, "New window"), row(Own::Close, "Close"),
+                ], false));
+            }
+            Id::Own(..) | Id::Line => return None,
+            Id::Ui(c) => c,
+        };
+        let before = self.all_open();
+        if !self.expand(&c.el) {
+            return None;
+        }
+        let end = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(30));
+            if let Some(new) = self.all_open().into_iter().find(|m| !before.contains(m)) {
+                let rows = self.rows(&new.el);
+                if !rows.is_empty() {
+                    self.open = true;
+                    return Some((rows, true));
+                }
+            }
+            // Or below the row itself.
+            let rows = self.rows(&c.el);
+            if rows.iter().any(|r| !r.title.is_empty()) {
+                self.open = true;
+                return Some((rows, true));
+            }
+        }
+        // It opened something else. Next time it is a row to choose instead.
+        self.others.insert((self.program(), row.title.clone()));
+        self.escape();
+        None
+    }
+
+    fn press(&mut self, row: &Row<Id>) -> bool {
+        match &row.id {
+            Id::Classic(h, menu, i) => {
+                let same = classic_row(*h, *menu, *i).is_some_and(|r| r.title == row.title && r.on && !r.sub);
+                same && classic_press(*h, *menu, *i)
+            }
+            Id::Ui(c) => {
+                let name = unsafe { c.el.CurrentName() }.map(|n| split(&n.to_string()).0).unwrap_or_default();
+                let on = unsafe { c.el.CurrentIsEnabled() }.map_or(true, |b| b.as_bool());
+                let ok = name == row.title && on && self.act(&c.el);
+                self.open &= !ok;
+                ok
+            }
+            Id::Own(n, what) => unsafe {
+                let h = window(*n);
+                match what {
+                    Own::Minimize => ShowWindowAsync(h, SW_MINIMIZE).as_bool(),
+                    Own::Size => ShowWindowAsync(h, if IsZoomed(h).as_bool() { SW_RESTORE } else { SW_MAXIMIZE }).as_bool(),
+                    Own::Close => PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)).is_ok(),
+                    Own::New => app_id(h).is_some_and(|id| {
+                        send(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }]);
+                        let _ = AllowSetForegroundWindow(ASFW_ANY);
+                        start(&id).is_ok()
+                    }),
+                    Own::All => false,
+                }
+            },
+            Id::Line => false,
+        }
+    }
+
+    fn close(&mut self) {
+        if !std::mem::take(&mut self.open) {
+            return;
+        }
+        // One for each menu in a menu.
+        for _ in 0..4 {
+            if self.all_open().is_empty() {
+                break;
+            }
+            self.escape();
+            std::thread::sleep(Duration::from_millis(120));
+        }
+    }
+
+    fn bar(&mut self, pid: Option<i64>) -> Option<(i64, String, Rows)> {
+        let process = |h: HWND| {
+            let mut p = 0;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
+            i64::from(p)
+        };
+        let front = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) };
+        let here = |h: &HWND| pid.is_none_or(|p| p == process(*h)) && unsafe { in_alt_tab(*h) };
+        let h = Some(front).filter(here).or_else(|| alt_tab_windows().into_iter().find(|h| pid.is_some() && here(h)))?;
+        let id = app_id(h)?;
+        let name = app_name(&id);
+        let own = Row { sub: true, ..plain(Id::Own(number(h), Own::All), &name) };
+        let mut rows = vec![own];
+        let classic = unsafe { GetMenu(h) };
+        let bar = if classic.is_invalid() { vec![] } else { classic_rows(number(h), classic.0 as isize) };
+        rows.extend(if bar.is_empty() { self.bar_in(h, &id) } else { bar });
+        Some((process(h), name, rows))
+    }
+
+    /// Not yet: the dock button brings the taskbar, which has them.
+    fn icons(&mut self) -> Option<Vec<Icon<Id>>> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn titles_and_keys() {
+        let s = |t| super::split(t);
+        assert_eq!(s("&Save\tCtrl+S"), ("Save".into(), "Ctrl+S".into()));
+        assert_eq!(s("Drag && drop"), ("Drag & drop".into(), String::new()));
+    }
+}
