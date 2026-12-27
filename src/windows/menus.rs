@@ -141,14 +141,19 @@ impl WindowsMenus {
         all().unwrap_or_default()
     }
 
+    fn expands(el: &IUIAutomationElement) -> bool {
+        let has = unsafe { el.GetCachedPropertyValue(UIA_IsExpandCollapsePatternAvailablePropertyId) };
+        has.is_ok_and(|h| bool::try_from(&h).unwrap_or(false))
+    }
+
+    fn leaf(el: &IUIAutomationElement) -> bool {
+        let state = unsafe { el.GetCachedPropertyValue(UIA_ExpandCollapseExpandCollapseStatePropertyId) };
+        !state.is_ok_and(|s| i32::try_from(&s).unwrap_or(3) != ExpandCollapseState_LeafNode.0)
+    }
+
     /// Whether another menu opens from there.
     fn opens(el: &IUIAutomationElement) -> bool {
-        unsafe {
-            let state = el.GetCachedPropertyValue(UIA_ExpandCollapseExpandCollapseStatePropertyId);
-            let has = el.GetCachedPropertyValue(UIA_IsExpandCollapsePatternAvailablePropertyId);
-            has.is_ok_and(|h| bool::try_from(&h).unwrap_or(false))
-                && state.is_ok_and(|s| i32::try_from(&s).unwrap_or(3) != ExpandCollapseState_LeafNode.0)
-        }
+        Self::expands(el) && !Self::leaf(el)
     }
 
     fn row(&self, el: IUIAutomationElement) -> Option<Row<Id>> {
@@ -252,7 +257,7 @@ impl WindowsMenus {
     fn bar_in(&self, h: HWND, program: &str) -> Rows {
         let Ok(w) = (unsafe { self.uia.ElementFromHandle(h) }) else { return vec![] };
         let end = Instant::now() + Duration::from_millis(1200);
-        let (mut buttons, mut look) = (vec![], VecDeque::from(self.children(&w)));
+        let (mut buttons, mut look): (Vec<(bool, Row<Id>)>, _) = (vec![], VecDeque::from(self.children(&w)));
         while let Some(el) = look.pop_front() {
             if Instant::now() > end {
                 break;
@@ -270,15 +275,19 @@ impl WindowsMenus {
             } else if kind == UIA_DocumentControlTypeId || kind == UIA_TitleBarControlTypeId || off_screen {
                 continue;
             } else if [UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_MenuItemControlTypeId].contains(&kind) {
-                if on && Self::opens(&el) {
-                    buttons.extend(self.row(el).map(|r| Row { sub: !self.others.contains(&(program.into(), r.title.clone())), ..r }));
+                if on && Self::expands(&el) {
+                    // Browsers call a button with a real menu a leaf, and one with a bubble not.
+                    let bubble = !Self::leaf(&el);
+                    let row = self.row(el).map(|r| Row { sub: !self.others.contains(&(program.into(), r.title.clone())), ..r });
+                    buttons.extend(row.map(|r| (bubble, r)));
                 }
             } else {
                 look.extend(self.children(&el));
             }
         }
-        buttons.truncate(6);
-        buttons
+        buttons.sort_by_key(|(bubble, _)| *bubble);
+        buttons.truncate(8);
+        buttons.into_iter().map(|(_, r)| r).collect()
     }
 
     fn program(&self) -> String {
