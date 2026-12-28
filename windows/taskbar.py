@@ -21,6 +21,7 @@ def real():
 
 
 def dock():
+    p.windows()  # past what came by itself
     return p.ask("pinned")["apps"]
 
 
@@ -40,6 +41,8 @@ def ids(m):
 
 
 subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
+# Its welcome on a new computer isn't a window like others.
+subprocess.run(["reg", "add", r"HKLM\SOFTWARE\Policies\Microsoft\Edge", "/v", "HideFirstRunExperience", "/t", "REG_DWORD", "/d", "1", "/f"], capture_output=True)
 p.send(cmd="posture", open=True)
 first = dock()
 print("  ", first)
@@ -75,7 +78,7 @@ if edge:
     subprocess.run(["taskkill", "/f", "/im", "msedge.exe"], capture_output=True)
 subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
 time.sleep(1.5)
-check("closed, it goes", any("notepad" in i for i in ids(p.ask("pinned"))), False)
+check("closed, it goes", any("notepad" in a["id"].lower() for a in dock()), False)
 if edge:
     check("a pinned one stays", edge["id"].lower() in ids(p.last["pinned"]), True)
 
@@ -85,7 +88,7 @@ def toolbar(what):
     p.windows()
     n = p.last["front-windows"]["front"]
     end = time.time() + 12
-    at = {}
+    at = p.last.get("toolbar-at", {})  # sent once, maybe before that answer
     while time.time() < end and (at.get("n") != n or not at.get("at")):
         at = p.read("toolbar-at")
     time.sleep(3); p.ask("toolbar"); at = p.last["toolbar-at"]
