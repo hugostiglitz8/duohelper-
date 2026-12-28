@@ -22,6 +22,8 @@ mod remote;
 mod taskbar;
 #[path = "windows/toolbar.rs"]
 mod toolbar;
+#[path = "windows/touch.rs"]
+mod touch;
 
 use crate::desk::Desk;
 use crate::remote::Act;
@@ -111,6 +113,7 @@ pub fn new() -> Windows {
         pad: remote::Pad::default(),
         taskbar: taskbar::Taskbar::default(),
         toolbars: crate::toolbar::reader(toolbar::WindowsToolbars::start),
+        touches: touch::start(),
     }
 }
 
@@ -169,6 +172,8 @@ pub struct Windows {
     pad: remote::Pad,
     taskbar: taskbar::Taskbar,
     toolbars: Sender<(Value, OnAnswer)>,
+    /// None: no real touches here.
+    touches: Option<Sender<Value>>,
 }
 
 impl Windows {
@@ -295,6 +300,9 @@ impl Host for Windows {
             "frame", "move", "move-full", "resize", "split", "split-apps", "snap-front", "remote"];
         if taskbar().is_some() {
             f.extend(["dock", "dock-while", "pinned"]);
+        }
+        if self.touches.is_some() {
+            f.push("touch");
         }
         if self.uia.is_some() {
             f.extend(["focus", "enter", "escape", "caret", "arrows", "text", "context", "menus", "toolbar"]);
@@ -597,6 +605,12 @@ impl Host for Windows {
 
     fn toolbar(&mut self, ask: Value, answer: OnAnswer) {
         let _ = self.toolbars.send((ask, answer));
+    }
+
+    fn touch(&mut self, m: Value) {
+        if let Some(t) = &self.touches {
+            let _ = t.send(m);
+        }
     }
 
     fn remote(&mut self, act: Act) {

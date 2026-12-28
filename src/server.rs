@@ -49,6 +49,7 @@
 //!                    {"cmd":"menu","path":[2]}     what is in the front app's menus, see menus.rs; "pid":1  in that app's
 //!                    {"cmd":"press","pid":1,"path":[2,5],"title":"Save"}  choose that one
 //!                    {"cmd":"input","k":"move","x":3,"y":-1}  the phone as a trackpad and keyboard, see remote.rs; "gesture" too
+//!                    {"cmd":"touch","t":1234,"at":[[1,310,900]]}  the fingers on the phone, as real ones; see touch.rs
 //!                    {"cmd":"mic","on":true}        the phone's microphone is the computer's input until "on":false;
 //!                                                   "pcm":"<base64>"  what it hears: 24 kHz, mono, 16 bit
 //!                    {"cmd":"pinned"}              what is in the taskbar; also told when that changes
@@ -312,6 +313,8 @@ pub trait Host {
     fn toolbar(&mut self, _ask: Value, _answer: crate::typing::OnAnswer) {}
     /// The phone as a trackpad and keyboard.
     fn remote(&mut self, _act: crate::remote::Act) {}
+    /// The fingers on it, as real ones: see touch.rs.
+    fn touch(&mut self, _m: Value) {}
     /// The phone's microphone is the computer's input, or no longer.
     fn microphone(&mut self, _on: bool) {}
     /// What it hears: 24 kHz, mono, 16 bit.
@@ -357,6 +360,8 @@ struct Client {
     keys: Remote,
     /// The mouse buttons it holds down.
     holds: HashSet<u8>,
+    /// It has fingers on the screen.
+    touches: bool,
     locked: Option<bool>,
     monitor: bool,
     /// Another device took over: whatever it still says doesn't count.
@@ -547,6 +552,7 @@ impl<H: Host> Server<H> {
                     remote: hello["remote"] == true,
                     keys: Remote::default(),
                     holds: HashSet::new(),
+                    touches: false,
                     locked: None,
                     monitor: hello["monitor"] == true,
                     taken: false,
@@ -574,6 +580,9 @@ impl<H: Host> Server<H> {
                 // Nothing it pressed may stay so.
                 for b in gone.iter().flat_map(|c| &c.holds) {
                     self.host.remote(Act::Button(*b, false));
+                }
+                if gone.as_ref().is_some_and(|c| c.touches) {
+                    self.host.touch(json!({"off": true}));
                 }
                 if let Some(d) = gone.filter(|c| !c.taken).and_then(|c| c.device) {
                     let more = |c: &Client| !c.taken && c.device.as_ref().is_some_and(|o| o.id == d.id);
@@ -723,6 +732,13 @@ impl<H: Host> Server<H> {
                     self.host.remote(act);
                 }
                 return;
+            }
+            Some("touch") => {
+                if let Some(at) = v["at"].as_array() {
+                    c.touches = !at.is_empty();
+                }
+                c.touches &= v["off"] != true;
+                return self.host.touch(v.clone());
             }
             Some("mic") => {
                 match v["on"].as_bool() {

@@ -10,6 +10,8 @@ mod server;
 mod taskbar;
 #[cfg(any(windows, test))]
 mod toolbar;
+#[cfg(any(windows, test))]
+mod touch;
 mod typing;
 
 #[cfg(target_os = "linux")]

@@ -101,6 +101,9 @@ jobs:
           & "$env:ProgramFiles\DuoHelper\duohelper.exe" --check | Write-Host
       - name: The dock and the toolbars
         run: python windows/taskbar.py
+      - name: Real touches
+        if: success() || failure()
+        run: python windows/touch.py
       - name: Use it like the phone does
         if: success() || failure()
         run: python windows/selftest.py
