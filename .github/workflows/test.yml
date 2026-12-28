@@ -115,6 +115,9 @@ jobs:
       - name: Menus
         if: success() || failure()
         run: python windows/menus.py
+      - name: The dock and the toolbars
+        if: success() || failure()
+        run: python windows/taskbar.py
       - name: Borrow another program's virtual monitor
         if: success() || failure()
         run: python windows/borrowed.py
