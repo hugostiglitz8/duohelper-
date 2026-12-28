@@ -7,7 +7,7 @@ public static class T {
   [StructLayout(LayoutKind.Sequential)] public struct P { public int x, y; }
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
   [StructLayout(LayoutKind.Sequential)] public struct Info {
-    public int type; public uint id, frame, flags; public IntPtr src, wnd; public P px, hi, pxRaw, hiRaw; public uint time, history; public int input; public uint keys; public ulong perf; public int change;
+    public int type; public uint id, frame, flags; public IntPtr src, wnd; public P px, hi, pxRaw, hiRaw; public uint time, history; public int input; public uint keys; public ulong perf; public int change, gap;
     public int touchFlags, touchMask; public R contact, contactRaw; public uint orientation, pressure; }
   [DllImport("user32", SetLastError=true)] public static extern bool InitializeTouchInjection(uint n, uint mode);
   [DllImport("user32", SetLastError=true)] public static extern bool InjectTouchInput(uint n, [In] Info[] i);
@@ -48,23 +48,14 @@ function Menus {
 Get-ComputerInfo OsName, OsBuildNumber | Format-List
 "touch digitizer: $([T]::GetSystemMetrics(94)) (0 = none), slate: $([T]::GetSystemMetrics(0x2003))"
 
-"`n== the taskbar"
-Start-Process notepad; Start-Process notepad; Start-Process explorer C:\Windows; Start-Sleep 5
-Dump 'Shell_TrayWnd'
-"`n== what is pinned"
-Get-ChildItem "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar" -ErrorAction SilentlyContinue | ForEach-Object Name
-Shot 'taskbar'
-
-"`n== the tablet look"
-$k = 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl'
-"ConvertibleSlateMode: $((Get-ItemProperty $k).ConvertibleSlateMode)"
-Set-ItemProperty $k ConvertibleSlateMode 0 -Type DWord
-Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' TaskbarSi 1 -Type DWord -ErrorAction SilentlyContinue
-Stop-Process -Name explorer -Force; Start-Sleep 8
-if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer; Start-Sleep 6 }
-"slate: $([T]::GetSystemMetrics(0x2003))"
-Dump 'Shell_TrayWnd' | Select-Object -First 14
-Shot 'tablet'
+"`n== the pins in the registry"
+$t = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband'
+$t.PSObject.Properties | Where-Object Name -notlike 'PS*' | ForEach-Object { "$($_.Name): $($_.Value.GetType().Name) $($_.Value.Length)" }
+"FAV " + [Convert]::ToBase64String([byte[]]$t.Favorites)
+"`n== caption buttons and toolbars"
+Start-Process notepad; Start-Process explorer C:\Windows; Start-Sleep 5
+Dump 'CabinetWClass' | Select-Object -First 90
+"--- notepad"; Dump 'Notepad' | Select-Object -First 50
 
 "`n== touch"
 "init: $([T]::InitializeTouchInjection(10, 3))"
