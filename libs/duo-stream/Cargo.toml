@@ -1,0 +1,23 @@
+[package]
+name = "duo-stream"
+version = "0.1.0"
+edition = "2021"
+description = "DuoDesk: a Moonlight client without a window, for the picture of a computer that runs Sunshine"
+license = "GPL-3.0"
+
+# Only crates and versions that RustDesk's own Cargo.lock already has.
+[dependencies]
+log = "0.4"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc", "block-padding"] }
+ring = "0.17"
+rcgen = { version = "0.13", features = ["x509-parser"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+sha2 = "0.10"
+x509-parser = "0.16"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+cc = "1.0"
