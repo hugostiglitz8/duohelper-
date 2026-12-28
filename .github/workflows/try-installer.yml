@@ -1,37 +1,20 @@
-# Tries the installer with a stand-in for the app, without its long build.
-name: Installer with a stand-in
+# Tries the installer of an earlier build again.
+name: Try a built installer
 on:
   push:
     branches: [try-installer]
 permissions:
   contents: read
+  actions: read
 jobs:
-  make:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - run: |
-          sudo apt-get update -q && sudo apt-get install -yq mingw-w64 nsis
-          rustup target add x86_64-pc-windows-gnu x86_64-unknown-linux-musl
-          host-helper/package.sh
-          mkdir app
-          echo '#include <windows.h>
-          int WINAPI WinMain(HINSTANCE a, HINSTANCE b, LPSTR c, int d) { MessageBoxA(0, "stand-in", "DuoDesk", 0); return 0; }' > s.c
-          x86_64-w64-mingw32-gcc -mwindows -o app/DuoDesk.exe s.c
-          duo/windows/package.sh app host-helper/dist/DuoHelper-Windows "$(cat duo/version.txt)" DuoDesk-Setup.exe
-      - uses: actions/upload-artifact@v4
-        with: { name: DuoDesk-Setup, path: DuoDesk-Setup.exe }
   try:
-    needs: make
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
-        with: { name: DuoDesk-Setup }
+        with: { name: DuoDesk-Setup, run-id: 52398416172, github-token: '${{ github.token }}' }
       - shell: powershell
         run: .\duo\windows\try.ps1
       - name: Pictures, small, for the log
