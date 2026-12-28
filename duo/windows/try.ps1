@@ -63,7 +63,8 @@ Check 'the helper answers again' (Hello)
 $p = Start-Process $setup -PassThru; Start-Sleep 5; Picture 'setup-again'
 $p | Stop-Process -Force; Get-Process DuoDesk-Setup -ErrorAction SilentlyContinue | Stop-Process -Force
 
-# The app, from the Start menu
+# The app, from the Start menu, with a made-up server (127.0.0.9) as package.sh would bring it
+Set-Content "$env:ProgramFiles\DuoDesk\app\server.txt" "127.0.0.9`nkey="
 Start-Process $link; Start-Sleep 20; Picture 'app'
 $running = Get-Process DuoDesk -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -Filter "Name='DuoDesk.exe'" | ForEach-Object { Write-Host "     $($_.ProcessId) from $($_.ParentProcessId), session $($_.SessionId): $($_.CommandLine)" }
@@ -76,7 +77,9 @@ Check 'it does not take itself for an installed RustDesk' (-not (Get-Service Duo
 Setup '/S' 2
 Check 'an open app is left alone' ((Test-Path $app) -and (Get-Process DuoDesk -ErrorAction SilentlyContinue))
 Get-Process DuoDesk -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 3
-Get-ChildItem "$env:APPDATA\DuoDesk\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | Get-Content -Tail 20
+$log = Get-ChildItem "$env:APPDATA\DuoDesk\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | Get-Content
+$log | Select-Object -Last 15
+if ($env:STAND_IN -ne '1') { Check 'it uses the server from server.txt' ($log -match '127\.0\.0\.9') }
 
 # _? makes the uninstaller stay, so that its end can be waited for; it can't delete itself then.
 $p = Run "$env:ProgramFiles\DuoDesk\Uninstall.exe" "/S _?=$env:ProgramFiles\DuoDesk" 120
