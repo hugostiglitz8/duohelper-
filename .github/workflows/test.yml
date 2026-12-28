@@ -99,7 +99,10 @@ jobs:
           .\DuoHelper-Windows\install.ps1
           Start-Sleep 3
           & "$env:ProgramFiles\DuoHelper\duohelper.exe" --check | Write-Host
+      - name: The dock and the toolbars
+        run: python windows/taskbar.py
       - name: Use it like the phone does
+        if: success() || failure()
         run: python windows/selftest.py
       - name: The open phone, and the phone as a remote
         if: success() || failure()
@@ -115,9 +118,6 @@ jobs:
       - name: Menus
         if: success() || failure()
         run: python windows/menus.py
-      - name: The dock and the toolbars
-        if: success() || failure()
-        run: python windows/taskbar.py
       - name: Borrow another program's virtual monitor
         if: success() || failure()
         run: python windows/borrowed.py

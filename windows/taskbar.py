@@ -43,8 +43,8 @@ subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
 p.send(cmd="posture", open=True)
 first = dock()
 print("  ", first)
-check("the pinned ones have icons", any(a["id"].endswith(".lnk") for a in first) and "pinned-icon" in p.last or not any(a["id"].endswith(".lnk") for a in first), True)
 same("the dock is the taskbar")
+check("the pinned ones have icons", "pinned-icon" in p.last, True)
 subprocess.Popen(["notepad.exe"])
 s = time.time()
 while not any("notepad" in i for i in ids(p.read("pinned"))):
@@ -58,7 +58,16 @@ edge = next((a for a in p.last["pinned"]["apps"] if "edge" in a["name"].lower())
 check("Edge is pinned", bool(edge and edge["id"].endswith(".lnk")), True)
 if edge:
     p.send(cmd="open", id=edge["id"])
-    app = p.app("msedge", front=True)
+    try:
+        app = p.app("msedge", front=True)
+    except TimeoutError:
+        app = {"id": ""}
+        print("   it didn't:", p.last["apps"], flush=True)
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-Process msedge -ErrorAction SilentlyContinue | ft Id,StartTime,MainWindowTitle; Get-Content $env:LOCALAPPDATA\\DuoHelper.log -Tail 20"])
+        shot("taskbar-edge")
+        p = Phone()
+        p.send(cmd="posture", open=True)
     place = [a["name"] for a in dock()].index(edge["name"])
     check("it opens from there, and stays in its place", p.last["pinned"]["apps"][place]["id"], app["id"])
     same("as in the taskbar")
