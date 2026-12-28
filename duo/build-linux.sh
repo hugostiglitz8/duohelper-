@@ -4,11 +4,11 @@
 # For PCs (x86-64) with Ubuntu 22.04 or newer. Needs Docker, 20 GB and about an
 # hour the first time; nothing is installed outside $WORK.
 #
-#   duo/build-linux.sh     -> $OUT/DuoDesk-Linux.tar.xz (default ~/dev/duodesk-linux-app)
+#   duo/build-linux.sh     -> $OUT/DuoDesk-Linux.tar.xz (default ~/dev/duodesk-linux-app),
+#   the app alone. duo/linux/package.sh adds the helper and the installer for both.
 #   DUO_GAME=1 duo/build-linux.sh   the same with Game mode, which is still being tried out
 #
-# The archive has an install.sh that puts the app into the user's own folders,
-# beside a stock RustDesk (duo/linux/install.sh).
+# It goes into the user's own folders, beside a stock RustDesk (duo/linux/install.sh).
 #
 # The steps and versions are those of build-rustdesk-linux in flutter-build.yml and
 # of bridge.yml: compare after taking a new RustDesk. Left out, because this app is
@@ -134,9 +134,6 @@ rm -rf /work/package && mkdir -p $app
 cp -a flutter/build/linux/x64/release/bundle $app/app
 # The window's corner shows this one before RustDesk's own.
 cp duo/linux/duodesk.png $app/app/data/flutter_assets/assets/icon.png
-cp duo/linux/install.sh duo/linux/uninstall.sh duo/linux/duodesk.desktop $app/
-cp duo/linux/duodesk.png $app/
 git rev-parse HEAD > $app/version.txt
-# Small enough for Claude to hand over (25 MB).
 tar -C /work/package -cf - DuoDesk | xz -9 -T0 > /out/DuoDesk-Linux.tar.xz
 chown -R --reference=/out /out/DuoDesk-Linux.tar.xz

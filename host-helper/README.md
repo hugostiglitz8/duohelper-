@@ -22,6 +22,8 @@ It listens on 127.0.0.1:47653 only. The phone reaches it through a RustDesk tunn
 
 ## Install
 
+It normally comes with DuoDesk's own installer (`DuoDesk-Setup.exe`, or `install.sh` of `DuoDesk-Linux.tar.xz`), which runs the ones here. By itself:
+
 **Windows:** unzip `DuoHelper-Windows.zip`, double-click `Install.cmd`, say yes to the administrator prompt.
 
 **Linux** (Ubuntu or another Debian-based system, as your normal user):
