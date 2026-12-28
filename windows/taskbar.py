@@ -131,5 +131,7 @@ at, t = toolbar("File Explorer")
 check("the File Explorer has one", at.get("count", 0) >= 5, True)
 check("without its list", any(i["t"] in ("Name", "System32") for i in t["items"]), False)
 shot("toolbar-explorer")
-p.send(cmd="close"); time.sleep(1)
+path = [i for i in t["items"] if i["t"] in ("Windows (C:)", "Windows") and i["k"] != "toggle"]
+check("a folder of its address is clicked", [bool(i.get("click")) for i in path], [True, True])
+p.send(cmd="close", n=at["n"]); time.sleep(1)
 done()

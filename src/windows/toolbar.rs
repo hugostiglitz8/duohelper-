@@ -152,6 +152,14 @@ impl Toolbars for WindowsToolbars {
                 look.extend(self.children(&el).into_iter().map(|e| (e, depth + 1, web)));
             }
         }
+        // The parts of the File Explorer's address: a click goes there, pressed they list what is in it.
+        let fields: Vec<_> = out.iter().filter(|t| t.kind == Kind::Field).map(|t| t.at).collect();
+        for t in out.iter_mut().filter(|t| t.kind == Kind::Menu) {
+            let (x, y) = (t.at.x + t.at.w / 2, t.at.y + t.at.h / 2);
+            if fields.iter().any(|f| meets(f, &Rect::new(x, y, 1, 1))) {
+                (t.kind, t.press) = (Kind::Button, false);
+            }
+        }
         out
     }
 
