@@ -7,14 +7,31 @@ permissions:
   contents: read
   actions: read
 jobs:
+  make:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: DuoDesk-Windows, path: app, run-id: 52398416172, github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: DuoHelper, path: helper, run-id: 52398416172, github-token: '${{ github.token }}' }
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq nsis
+          unzip -q helper/DuoHelper-Windows.zip -d helper
+          duo/windows/package.sh app helper/DuoHelper-Windows "$(cat duo/version.txt)" DuoDesk-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: DuoDesk-Setup, path: DuoDesk-Setup.exe }
   try:
+    needs: make
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
-        with: { name: DuoDesk-Setup, run-id: 52398416172, github-token: '${{ github.token }}' }
+        with: { name: DuoDesk-Setup }
       - shell: powershell
         run: .\duo\windows\try.ps1
       - name: Pictures, small, for the log
