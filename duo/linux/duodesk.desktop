@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DuoDesk
+GenericName=Remote Desktop
+Comment=Connect to your other computers
+Exec="@APP@/duodesk" %u
+Icon=duodesk
+Terminal=false
+StartupNotify=true
+StartupWMClass=duodesk
+Categories=Network;RemoteAccess;GTK;

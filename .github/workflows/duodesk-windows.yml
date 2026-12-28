@@ -1,0 +1,304 @@
+# DuoDesk for Windows, the app you connect to other computers with: RustDesk's own
+# desktop app with src/duo_mac.rs (name, server, only outgoing) and HD mode
+# (src/duo_hd.rs). It runs from anywhere, beside an installed RustDesk. Then one
+# installer with the app and DuoHelper (duo/windows/setup.nsi), tried on a fresh PC.
+#
+# It runs in the public repository, where Windows machines are free
+# (duo/private/publish_app.py). Everything printed or uploaded there can be seen.
+#
+# The steps and versions are those of build-for-windows-flutter in
+# flutter-build.yml: compare after taking a new RustDesk. Left out, because this
+# app is never connected to: the virtual display, printer and privacy mode files.
+name: DuoDesk for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "duo/windows/build.txt"
+      - ".github/workflows/duodesk-windows.yml"
+
+permissions:
+  contents: read
+
+env:
+  DUO_GAME: "1" # Game mode, still being tried out
+  RUST_VERSION: "1.75"
+  LLVM_VERSION: "15.0.6"
+  FLUTTER_VERSION: "3.24.5"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  TRIPLET: x64-windows-static
+  FEATURES: hwcodec,vram,flutter,moonlight
+
+jobs:
+  # Twelve minutes for files that change only with src/flutter_ffi.rs: kept.
+  kept:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      bridge: ${{ steps.bridge.outputs.cache-hit }}
+      # Worked out here only: Windows has other line ends.
+      key: ${{ steps.bridge.outputs.cache-primary-key }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - id: bridge
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &bridge |
+            src/bridge_generated.rs
+            src/bridge_generated.io.rs
+            flutter/lib/generated_bridge.dart
+            flutter/lib/generated_bridge.freezed.dart
+          key: duodesk-bridge-${{ hashFiles('src/flutter_ffi.rs', '.github/workflows/bridge.yml') }}
+          enableCrossOsArchive: true
+          lookup-only: true
+
+  bridge:
+    needs: kept
+    if: needs.kept.outputs.bridge != 'true'
+    uses: ./.github/workflows/bridge.yml
+
+  # Half an hour the first time, beside the bridge; after that from the cache.
+  libraries:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - &vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+      - &vcpkg-restore
+        id: vcpkg-cache
+        uses: ./.github/actions/vcpkg-cache-restore
+        with:
+          name: duodesk-windows
+      - &vcpkg-install
+        name: Install vcpkg dependencies
+        shell: bash
+        env:
+          VCPKG_BINARY_SOURCES: ${{ steps.vcpkg-cache.outputs.binary-sources }}
+          VCPKG_DEFAULT_HOST_TRIPLET: ${{ env.TRIPLET }}
+        run: $VCPKG_ROOT/vcpkg install --triplet "$TRIPLET" --x-install-root="$VCPKG_ROOT/installed"
+      - uses: ./.github/actions/vcpkg-cache-save
+        with:
+          name: duodesk-windows
+
+  # Minutes instead of an hour to find out that our own part doesn't build there.
+  moonlight:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - run: cargo test --locked -p duo-stream
+
+  build:
+    needs: [kept, bridge, libraries]
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.kept.outputs.bridge == 'true'
+        with:
+          path: *bridge
+          key: ${{ needs.kept.outputs.key }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: needs.kept.outputs.bridge != 'true'
+        with:
+          name: bridge-artifact
+          path: ./
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.kept.outputs.bridge != 'true'
+        with:
+          path: *bridge
+          key: ${{ needs.kept.outputs.key }}
+          enableCrossOsArchive: true
+
+      - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Ensure unzip is available for Flutter
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null; then
+            choco install unzip --yes --no-progress
+            echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH"
+          fi
+
+      - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+
+      - name: Replace engine with rustdesk custom flutter engine
+        run: |
+          flutter precache --windows
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
+          if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'windows-x64-release.zip: SHA-256 mismatch' }
+          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
+          mv -Force windows-x64-release/*  C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/bin/cache/artifacts/engine/windows-x64-release/
+
+      - name: Patch flutter
+        shell: bash
+        run: |
+          patch="$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          cd "$(dirname "$(dirname "$(which flutter)")")"
+          git apply "$patch"
+
+      - run: flutter pub get --enforce-lockfile
+        working-directory: flutter
+
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          prefix-key: duodesk-windows
+          cache-on-failure: true
+
+      - *vcpkg
+      - *vcpkg-restore
+      - *vcpkg-install
+
+      - name: Build the core
+        shell: bash
+        run: |
+          source duo/server.sh
+          cargo build --locked --release --lib --features "$FEATURES"
+
+      - name: Build the app
+        shell: bash
+        run: |
+          # Its own name and icon here and not in the sources, which stay RustDesk's.
+          cp duo/windows/DuoDesk.ico flutter/windows/runner/resources/app_icon.ico
+          sed -i -e 's/"RustDesk Remote Desktop"/"DuoDesk"/' -e 's/"ProductName", "RustDesk"/"ProductName", "DuoDesk"/' \
+            -e 's/"rustdesk.exe"/"DuoDesk.exe"/' flutter/windows/runner/Runner.rc
+          (cd flutter && flutter build windows --release)
+          mv flutter/build/windows/x64/runner/Release DuoDesk
+          mv DuoDesk/rustdesk.exe DuoDesk/DuoDesk.exe
+          cp duo/windows/DuoDesk.ico DuoDesk/data/flutter_assets/assets/icon.ico
+          git rev-parse HEAD > DuoDesk/version.txt
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: DuoDesk-Windows
+          path: DuoDesk
+          retention-days: 14
+
+      # After the upload: a build that fails here is still worth a look.
+      - name: Does it start
+        shell: powershell
+        run: |
+          $p = Start-Process DuoDesk\DuoDesk.exe -PassThru
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $i.Save("$PWD\screen.png")
+          Get-ChildItem "$env:APPDATA\DuoDesk" -Recurse -File | Select-Object -ExpandProperty FullName
+          Get-ChildItem "$env:APPDATA\DuoDesk\log" -Recurse -Filter *.log | Get-Content -Tail 40
+          if ($p.HasExited) { throw "It ended with $($p.ExitCode)" }
+          Stop-Process $p
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: screenshot
+          path: screen.png
+          if-no-files-found: ignore
+
+  helper:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq mingw-w64
+          rustup target add x86_64-pc-windows-gnu x86_64-unknown-linux-musl
+          host-helper/package.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: DuoHelper
+          path: host-helper/dist/*.*z*
+
+  installer:
+    needs: [build, helper]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # for the draft below
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: DuoDesk-Windows
+          path: app
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: DuoHelper
+          path: helper
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq nsis
+          unzip -q helper/DuoHelper-Windows.zip -d helper
+          duo/windows/package.sh app helper/DuoHelper-Windows "$(cat duo/version.txt)" DuoDesk-Setup.exe
+          (cd app && zip -qr ../DuoDesk-Windows.zip .)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: DuoDesk-Setup
+          path: DuoDesk-Setup.exe
+      # A draft is seen only by the repository's owner. Claude's cloud can download
+      # from releases, but not GitHub's build files.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --notes "" DuoDesk-Windows.zip helper/DuoHelper-Windows.zip
+
+  try:
+    needs: installer
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: DuoDesk-Setup
+      - name: Install, install again, start, uninstall
+        shell: powershell
+        run: .\duo\windows\try.ps1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: installer-pictures
+          path: "*.png"

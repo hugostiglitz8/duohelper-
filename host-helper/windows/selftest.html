@@ -1,0 +1,11 @@
+<!doctype html><body style="margin:0;font:20px sans-serif">
+<style>body > * { position: absolute; left: 100px; box-sizing: border-box }</style>
+<input style="top:50px;width:300px;height:40px">
+<select style="top:50px;left:430px;width:100px;height:40px"><option>one<option>two</select>
+<button style="top:130px;width:200px;height:40px">Bold</button>
+<div contenteditable style="top:220px;width:300px;height:80px;border:1px solid">rich</div>
+<p style="top:330px">Some plain text</p>
+<script>
+const side = (outerWidth - innerWidth) / 2;
+document.title = `at ${screenX + side} ${screenY + outerHeight - innerHeight - side} ${devicePixelRatio}`;
+</script>

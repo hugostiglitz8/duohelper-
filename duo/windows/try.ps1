@@ -1,0 +1,74 @@
+# Tries DuoDesk-Setup.exe on a fresh Windows: only for GitHub's machines, because it
+# installs and removes everything. Saves pictures of the windows beside itself.
+$ErrorActionPreference = 'Stop'
+if (-not $env:GITHUB_ACTIONS) { throw 'Only on a throwaway machine' }
+$setup = "$PWD\DuoDesk-Setup.exe"
+$app = "$env:ProgramFiles\DuoDesk\app\DuoDesk.exe"
+$link = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\DuoDesk.lnk"
+$key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\DuoDeskSetup'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+
+function Picture($name) {
+    $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+    $i.Save("$PWD\$name.png")
+}
+function Check($what, $ok) { if ($ok) { Write-Host "ok   $what" } else { throw "FAILED: $what" } }
+function Setup($flags, $want = 0) {
+    $p = Start-Process $setup -ArgumentList $flags -Wait -PassThru
+    Check "setup $flags ends with $want (was $($p.ExitCode))" ($p.ExitCode -eq $want)
+}
+function Hello {
+    for ($i = 0; $i -lt 15; $i++) {
+        try {
+            $c = New-Object Net.Sockets.TcpClient '127.0.0.1', 47653
+            $s = $c.GetStream(); $s.ReadTimeout = 5000
+            $b = [Text.Encoding]::ASCII.GetBytes("{`"duo`":1}`n"); $s.Write($b, 0, $b.Length)
+            $line = (New-Object IO.StreamReader $s).ReadLine(); $c.Close()
+            return $line -match '"hello"'
+        } catch { Start-Sleep 1 }
+    }
+    return $false
+}
+function RustDeskVersion { (Get-Item "$env:ProgramFiles\RustDesk\rustdesk.exe").VersionInfo.FileVersion }
+
+# What a person sees first
+$p = Start-Process $setup -PassThru; Start-Sleep 5; Picture 'setup'
+$p | Stop-Process -Force; Get-Process DuoDesk-Setup -ErrorAction SilentlyContinue | Stop-Process -Force
+
+Setup '/S /NOHELPER'
+Check 'the app alone' ((Test-Path $app) -and (Test-Path $link))
+Check 'no helper, no RustDesk with it' (-not (Get-Process duohelper -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramFiles\RustDesk"))
+
+Setup '/S'
+Check 'RustDesk came along' ((Get-Service RustDesk).Status -eq 'Running')
+Check 'the helper answers' (Hello)
+$k = Get-ItemProperty $key
+Check "in Windows' list of apps: $($k.DisplayName) $($k.DisplayVersion)" ($k.DisplayName -eq 'DuoDesk')
+
+# Again, as an update: RustDesk stays as it is
+$before = RustDeskVersion; $installed = (Get-Item "$env:ProgramFiles\RustDesk\rustdesk.exe").LastWriteTime
+Setup '/S'
+Check "RustDesk untouched ($before)" ((RustDeskVersion) -eq $before -and (Get-Item "$env:ProgramFiles\RustDesk\rustdesk.exe").LastWriteTime -eq $installed)
+Check 'the helper answers again' (Hello)
+
+$p = Start-Process $setup -PassThru; Start-Sleep 5; Picture 'setup-again'
+$p | Stop-Process -Force; Get-Process DuoDesk-Setup -ErrorAction SilentlyContinue | Stop-Process -Force
+
+# The app, from the Start menu
+Start-Process $link; Start-Sleep 20; Picture 'app'
+$running = Get-Process DuoDesk -ErrorAction SilentlyContinue
+Check 'the app runs' ($running)
+Check 'it does not take itself for an installed RustDesk' (-not (Get-Service DuoDesk -ErrorAction SilentlyContinue) -and -not ($running.Count -gt 1))
+Setup '/S' 2
+Check 'an open app is left alone' ((Test-Path $app) -and (Get-Process DuoDesk -ErrorAction SilentlyContinue))
+$running | Stop-Process -Force; Start-Sleep 2
+Get-ChildItem "$env:APPDATA\DuoDesk\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | Get-Content -Tail 20
+
+# _? makes the uninstaller stay, so that its end can be waited for; it can't delete itself then.
+$p = Start-Process "$env:ProgramFiles\DuoDesk\Uninstall.exe" -ArgumentList "/S _?=$env:ProgramFiles\DuoDesk" -Wait -PassThru
+Check "uninstall ends with 0 (was $($p.ExitCode))" ($p.ExitCode -eq 0)
+Check 'app, link and list entry are gone' (-not (Test-Path $app) -and -not (Test-Path $link) -and -not (Test-Path $key))
+Check 'the helper is gone' (-not (Get-Process duohelper -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramFiles\DuoHelper"))
+Check 'RustDesk stays' ((Get-Service RustDesk).Status -eq 'Running')

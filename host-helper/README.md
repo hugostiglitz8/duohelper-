@@ -1,0 +1,65 @@
+# DuoHelper (Windows and Linux)
+
+The computer side of DuoDesk for Windows and Linux. Its Mac sibling is DuoDisplay. It gives the phone:
+
+| | Windows 10 (2004) and 11 | Linux with GNOME |
+|---|---|---|
+| **App switcher** | the windows Alt+Tab shows | our GNOME Shell extension |
+| **Its cards**: every window with a picture, close, quit, minimize, show the desktop, new window | yes | yes |
+| **App Library** | the Start menu's "All apps" | GNOME's app grid |
+| **Resize window** (fill the desktop, and back) | maximize | maximize |
+| **One app at a time**, full screen while the phone is folded | maximizes windows as they come to the front | the same |
+| **Windows while unfolded**: move, resize, snap side by side, the three window buttons | yes (`windows/unfolded.py`) | yes |
+| **Hide the Dock** | the taskbar's own auto-hide setting | the same setting of Ubuntu's Dock or Dash to Dock |
+| **Auto keyboard** | UI Automation (what screen readers use) | accessibility events (AT-SPI), plus what Wayland apps tell GNOME |
+| **Typing**: the phone's text editor, the space bar cursor, Enter and Escape close the keyboard | UI Automation, and the clipboard for what it can't change; it gets back what it had | accessibility (AT-SPI), and the clipboard where that can't change a text, as in Chrome; it gets back what it had |
+| **Menus as lists**: a right click's, the app's own, the icons by the clock with theirs | the classic menu bar directly, all others through UI Automation; the icons by the clock are in the taskbar | accessibility (AT-SPI); GNOME's own menus and the icons (Ubuntu's AppIndicators) through the extension. Buttons that open menus stand in where an app has no menu bar |
+| **Remote without a picture**: the phone as a trackpad and keyboard, with media keys | yes; scrolling and typing through SendInput | GNOME's virtual devices, through the extension. The keys are a Mac's: ⌘ becomes Control (`src/remote.rs`) |
+| **The phone's microphone** for every app | not yet | a source of its own in PipeWire or PulseAudio, and the computer's input while it is on; needs `pactl` (Ubuntu has it, package `pulseaudio-utils`) |
+| **Phone-sized screen** | a virtual monitor, the only screen while the phone is connected, with two pixels to a point and 200% scaling | `xrandr` scaling on the real or dummy monitor, also with two pixels to a point, **X11 session only** |
+
+It listens on 127.0.0.1:47653 only. The phone reaches it through a RustDesk tunnel, so nothing is open on the network. The protocol is at the top of `src/server.rs`. The auto keyboard only asks whether the focused control takes text. The text itself is only read when the phone's text editor opens, and never that of a password field.
+
+## Install
+
+**Windows:** unzip `DuoHelper-Windows.zip`, double-click `Install.cmd`, say yes to the administrator prompt.
+
+**Linux** (Ubuntu or another Debian-based system, as your normal user):
+
+```bash
+tar xzf DuoHelper-Linux.tar.gz
+DuoHelper-Linux/install.sh
+```
+
+Then log out and in once, so GNOME loads the extension.
+
+Both install RustDesk (the version in `rustdesk-tested.txt`, never a downgrade) and the helper, and are safe to run again. They download from the projects' own GitHub releases and check the files first.
+
+| Windows | Linux | |
+|---|---|---|
+| `Install.cmd -Latest` | `install.sh --latest` | newest RustDesk instead of the tested one |
+| `Install.cmd -SkipRustDesk` | `install.sh --skip-rustdesk` | leave RustDesk alone |
+| `Install.cmd -Uninstall` | `install.sh --uninstall` | remove the helper, keep RustDesk |
+
+When a newer RustDesk has been tried with DuoDesk, change `rustdesk-tested.txt` (the version, and the SHA-256 of both installers) and rebuild.
+
+## Good to know
+
+- **Screens.** On Windows the layout with the phone's screen is never saved, so a restart always brings the normal one back. The normal screens return 20 seconds after the phone disconnects, or at once when auto-fit is switched off. By hand: `duohelper --restore`.
+- **Windows.** Those made full screen for the phone get their size and place back when it has left, or is unfolded. One made smaller by hand stays so until its app is picked again.
+- **One device at a time**, as on the Mac: the newest DuoDesk takes over.
+- **A virtual monitor from another program** is only borrowed, a free one before one in use. DuoHelper then saves no layout, never restarts the driver and leaves it there when it is uninstalled. It does add the phone's sizes to `vdd_settings.xml` (the file from before is kept as `vdd_settings.before-duohelper.xml`), and for each new size the driver reloads, so all virtual monitors go away for a moment. Computers can't set the size there, or DuoDesk for Mac would change the main screen. `duohelper --screens` lists the monitors and which one a phone would get.
+- **Sunshine on its usual port** sets the main screen itself. While it streams, a phone that connects gets no screen of its own.
+- **Virtual monitor.** [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) 25.7.23 (MIT, signed through SignPath). Its settings are in `C:\VirtualDisplayDriver`.
+- **Two pixels to a point on Linux.** GNOME reads its `scaling-factor` setting when the screen changes. DuoHelper sets it to 2 just before, and puts it back a moment later. If GNOME doesn't follow within 3 seconds, the phone gets one pixel to a point. A scale chosen by hand in GNOME's display settings may be replaced by GNOME's own choice when the normal screen comes back.
+- **Several Windows users.** Everyone in the Administrators group has a helper, started at sign-in by the scheduled task "DuoHelper". Only the one whose desktop is on screen answers the phone. It runs with administrator rights, or it couldn't switch to windows that have them; apps opened from the App Library are started by the desktop instead.
+- **Wayland.** GNOME offers no way to set a custom screen size there, so the phone sees the normal screen. For the phone-sized one, pick "Ubuntu on Xorg" with the gear at the login screen (Ubuntu 25.10 and later no longer have it). A computer without a monitor needs an HDMI dummy plug.
+- **Something wrong?** `duohelper --check` says what works. Logs: `%LOCALAPPDATA%\DuoHelper.log`, or `journalctl --user -u duohelper`. `duohelper --help` lists the other test commands. The program is in `C:\Program Files\DuoHelper` or `~/.local/bin`.
+
+## Build and test
+
+`./package.sh` on Linux makes both packages in `dist/` (needs `mingw-w64` and the Rust targets `x86_64-pc-windows-gnu` and `x86_64-unknown-linux-musl`). The GitHub workflow "DuoHelper" (`.github/workflows/test.yml`) does the same on each push to the public copy of this folder, then runs both installers on fresh machines, and on Windows `windows/selftest.py`: Notepad, a web page in Edge, the App Library, resizing a window, the taskbar, full screen while folded, and the virtual monitor. `windows/borrowed.py` then does it on a machine whose virtual monitors belong to somebody else. On Linux `linux/session.sh` starts a GNOME desktop on a virtual screen, with a text editor and a terminal, and `linux/selftest.py` asks what the phone would.
+
+## License
+
+AGPL-3.0, like [RustDesk](https://github.com/rustdesk/rustdesk).
