@@ -1055,13 +1055,15 @@ impl<H: Host> Server<H> {
         }
         let front = features.contains(&"front-windows").then(|| self.host.front()).flatten().map(|f| {
             let mut all = self.host.windows();
+            // The desktop shows: the phone's dock stays.
+            let bare = f.n == 0 && all.iter().all(|w| w.minimized);
             all.retain(|w| w.app == f.app && !w.minimized);
             all.sort_by_key(|w| w.n); // the same order each time, to go around in
             let list: Vec<_> = all.iter().map(|w| json!({"n": w.n, "title": w.title})).collect();
             let n = if all.iter().any(|w| w.n == f.n) { f.n } else { 0 };
             // What a full one can do; one that is free has its frame for that.
             let can = if f.free || n == 0 || !features.contains(&"move") { vec![] } else { vec!["close", "min", "full", "resize"] };
-            json!({"type": "front-windows", "app": f.app, "front": n, "free": f.free, "bare": false, "windows": list, "can": can})
+            json!({"type": "front-windows", "app": f.app, "front": n, "free": f.free, "bare": bare, "windows": list, "can": can})
         });
         // More than once, because an app that is still starting misses the first.
         if [0, 2, 6, 12, 20].contains(&self.front.1) {
