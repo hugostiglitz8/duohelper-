@@ -1,0 +1,18 @@
+# Looks at what a real Windows offers. Only by hand.
+name: Probe
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: .\windows\probe.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: windows/*.png
