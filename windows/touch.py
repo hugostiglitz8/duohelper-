@@ -56,6 +56,8 @@ time.sleep(1)
 check("a finger that rests keeps it", (now()["y"], now().get("contextmenu:touch", 0)), (held["y"], 0))
 fingers(); time.sleep(1)
 check("no glide after a rest", abs(now()["y"] - held["y"]) < 5, True)
+p.send(cmd="touch", stop=True); time.sleep(.6)
+check("stopping when nothing glides does nothing", (abs(now()["y"] - held["y"]) < 5, now().get("click:touch", 0)), (True, 0))
 
 y = now()["y"]
 go([(400, 550)], [(400, 300)], 90); time.sleep(.1)
@@ -76,7 +78,7 @@ print("   in heaps", b["y"] - y, "instead of", a["y"] - held["y"])
 check("as far when its messages come in heaps", .5 < (b["y"] - y) / (a["y"] - held["y"]) < 2, True)
 
 go([(400, 550)], [(400, 250)], 60); time.sleep(.15)
-p.send(cmd="touch", stop=True); time.sleep(.15)
+p.send(cmd="touch", stop=True); time.sleep(.5)
 y = now()["y"]; time.sleep(1)
 c = now()
 check("a finger stops the glide", abs(c["y"] - y) < 5, True)

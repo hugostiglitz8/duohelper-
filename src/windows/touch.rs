@@ -27,23 +27,40 @@ fn run(rx: Receiver<Value>) {
     let mut heard = Instant::now();
     // Where the last one was lifted: it may still glide there.
     let mut last: Option<(Contact, Instant)> = None;
+    // A finger is on the phone since then. If it swipes, that stops the glide.
+    let mut stop: Option<Instant> = None;
     loop {
-        let wait = if touches.any() { Duration::from_millis(40) } else { Duration::from_secs(3600) };
+        let wait = match stop {
+            Some(at) => at.saturating_duration_since(Instant::now()),
+            None if touches.any() => Duration::from_millis(40),
+            None => Duration::from_secs(3600),
+        };
         let m = match rx.recv_timeout(wait) {
             Ok(m) => m,
             Err(RecvTimeoutError::Timeout) => {
-                let c = if heard.elapsed() > QUIET { touches.end() } else { touches.still() };
-                inject(&c);
+                if stop.take().is_some() {
+                    if let Some((c, _)) = last.take().filter(|_| !touches.any()) {
+                        inject(&[Contact { phase: Phase::Down, ..c }]);
+                        take_back(&[c]);
+                    }
+                } else if heard.elapsed() > QUIET {
+                    take_back(&touches.end());
+                } else {
+                    inject(&touches.still());
+                }
                 continue;
             }
-            Err(RecvTimeoutError::Disconnected) => return inject(&touches.end()),
+            Err(RecvTimeoutError::Disconnected) => return take_back(&touches.end()),
         };
         heard = Instant::now();
         if m["stop"] == true {
-            if let Some((c, _)) = last.take().filter(|l| !touches.any() && l.1.elapsed() < Duration::from_secs(4)) {
-                inject(&[Contact { phase: Phase::Down, ..c }]);
-                inject(&[Contact { phase: Phase::Off, ..c }]);
-            }
+            let glides = last.is_some_and(|l| l.1.elapsed() < Duration::from_secs(4));
+            stop = glides.then(|| heard + Duration::from_millis(120));
+            continue;
+        }
+        stop = None;
+        if m["off"] == true {
+            take_back(&touches.end());
             continue;
         }
         if let Some(t) = m["t"].as_f64() {
@@ -56,6 +73,30 @@ fn run(rx: Receiver<Value>) {
         }
         inject(&now);
     }
+}
+
+/// Lifts them without a tap, and without a glide. Edge takes one that is cancelled
+/// for a tap; so they go too far for that, back again, and rest a moment.
+fn take_back(all: &[Contact]) {
+    if all.is_empty() {
+        return;
+    }
+    let far = |c: &Contact| {
+        let (x, y) = (f64::from(c.x), f64::from(c.y));
+        let by = 24.0 * desk::scale(unsafe { MonitorFromPoint(POINT { x: c.x, y: c.y }, MONITOR_DEFAULTTONEAREST) });
+        let up = within(x, y - by, 0.0).1;
+        if up == y - by { up as i32 } else { (y + by) as i32 }
+    };
+    let moved = |to: &dyn Fn(&Contact) -> i32| -> Vec<Contact> {
+        all.iter().map(|c| Contact { y: to(c), phase: Phase::Move, ..*c }).collect()
+    };
+    inject(&moved(&far));
+    std::thread::sleep(Duration::from_millis(8));
+    for _ in 0..12 {
+        inject(&moved(&|c| c.y));
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    inject(&all.iter().map(|c| Contact { phase: Phase::Up, ..*c }).collect::<Vec<_>>());
 }
 
 /// On the screen that is there or nearest, `edge` points from its sides.
@@ -84,7 +125,6 @@ fn inject(all: &[Contact]) {
                 Phase::Down => POINTER_FLAG_DOWN | on,
                 Phase::Move => POINTER_FLAG_UPDATE | on,
                 Phase::Up => POINTER_FLAG_UP,
-                Phase::Off => POINTER_FLAG_UPDATE | POINTER_FLAG_CANCELED,
             },
             ..Default::default()
         },

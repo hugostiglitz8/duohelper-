@@ -21,8 +21,6 @@ pub enum Phase {
     Down,
     Move,
     Up,
-    /// Gone, and it does nothing.
-    Off,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,9 +62,6 @@ impl Touches {
         lands: impl Fn(f64, f64) -> (f64, f64),
         keeps: impl Fn(f64, f64) -> (f64, f64),
     ) -> Vec<Contact> {
-        if m["off"] == true {
-            return self.end();
-        }
         let Some(at) = m["at"].as_array() else { return vec![] };
         let now: Vec<(i64, f64, f64)> =
             at.iter().filter_map(|f| Some((f[0].as_i64()?, f[1].as_f64()?, f[2].as_f64()?))).collect();
@@ -98,17 +93,14 @@ impl Touches {
 
     /// Windows forgets a finger that it doesn't hear of.
     pub fn still(&self) -> Vec<Contact> {
-        self.all(Phase::Move)
+        self.down.iter().enumerate().filter_map(|(id, f)| Some(Self::contact(id, f.as_ref()?, Phase::Move))).collect()
     }
 
+    /// All that were down, where they were.
     pub fn end(&mut self) -> Vec<Contact> {
-        let out = self.all(Phase::Off);
+        let out = self.still();
         *self = Self::default();
         out
-    }
-
-    fn all(&self, phase: Phase) -> Vec<Contact> {
-        self.down.iter().enumerate().filter_map(|(id, f)| Some(Self::contact(id, f.as_ref()?, phase))).collect()
     }
 }
 
@@ -158,7 +150,7 @@ mod tests {
         assert!(!t.any());
         assert_eq!(read(t, json!({"at": []})), []);
         read(t, json!({"at": [[1, 50, 50]]}));
-        assert_eq!(read(t, json!({"off": true})), [(0, 50, 50, Off)]);
+        assert_eq!(t.end().len(), 1);
         assert!(!t.any());
         assert_eq!(read(t, json!({"at": "x"})), []);
         assert_eq!(read(t, json!({"at": [[1, "x", 2], 4]})), []);
