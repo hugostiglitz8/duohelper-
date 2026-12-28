@@ -12,6 +12,7 @@ The computer side of DuoDesk for Windows and Linux. Its Mac sibling is DuoDispla
 | **Windows while unfolded**: move, resize, snap side by side, the three window buttons | yes (`windows/unfolded.py`) | yes |
 | **The phone's own dock** in the order of the taskbar | the pinned apps from the registry (`Taskband`), then what else is open; the list is sent again when it changes | not yet, the phone shows the desktop's own |
 | **An app's toolbar, big** | UI Automation: up to three rows at the window's top, the window's own buttons left out (`src/toolbar.rs`) | not yet |
+| **Real touches**: a swipe or pinch arrives as fingers, so the app scrolls, glides and zooms by itself; a switch on the phone, off at first | touch injection (`src/touch.rs`) | not yet |
 | **Settings in the menus** | the app's own where its shortcut is known (Ctrl+,), and Windows Settings at the end | the app's own menus |
 | **Hide the Dock** | the taskbar's own auto-hide setting | the same setting of Ubuntu's Dock or Dash to Dock |
 | **Auto keyboard** | UI Automation (what screen readers use) | accessibility events (AT-SPI), plus what Wayland apps tell GNOME |

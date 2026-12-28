@@ -84,7 +84,7 @@ fn inject(all: &[Contact]) {
                 Phase::Down => POINTER_FLAG_DOWN | on,
                 Phase::Move => POINTER_FLAG_UPDATE | on,
                 Phase::Up => POINTER_FLAG_UP,
-                Phase::Off => POINTER_FLAG_UP | POINTER_FLAG_CANCELED,
+                Phase::Off => POINTER_FLAG_UPDATE | POINTER_FLAG_CANCELED,
             },
             ..Default::default()
         },
