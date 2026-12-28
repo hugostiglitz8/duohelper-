@@ -15,8 +15,15 @@ function Picture($name) {
     $i.Save("$PWD\$name.png")
 }
 function Check($what, $ok) { if ($ok) { Write-Host "ok   $what" } else { throw "FAILED: $what" } }
+# Not Start-Process -Wait: that also waits for everything the program has started.
+function Run($exe, $flags, $seconds) {
+    $p = Start-Process $exe -ArgumentList $flags -PassThru
+    $null = $p.Handle  # or ExitCode stays empty
+    if (-not $p.WaitForExit($seconds * 1000)) { Picture 'stuck'; throw "FAILED: $exe $flags did not end" }
+    return $p
+}
 function Setup($flags, $want = 0) {
-    $p = Start-Process $setup -ArgumentList $flags -Wait -PassThru
+    $p = Run $setup $flags 300
     Check "setup $flags ends with $want (was $($p.ExitCode))" ($p.ExitCode -eq $want)
 }
 function Hello {
@@ -67,7 +74,7 @@ $running | Stop-Process -Force; Start-Sleep 2
 Get-ChildItem "$env:APPDATA\DuoDesk\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | Get-Content -Tail 20
 
 # _? makes the uninstaller stay, so that its end can be waited for; it can't delete itself then.
-$p = Start-Process "$env:ProgramFiles\DuoDesk\Uninstall.exe" -ArgumentList "/S _?=$env:ProgramFiles\DuoDesk" -Wait -PassThru
+$p = Run "$env:ProgramFiles\DuoDesk\Uninstall.exe" "/S _?=$env:ProgramFiles\DuoDesk" 120
 Check "uninstall ends with 0 (was $($p.ExitCode))" ($p.ExitCode -eq 0)
 Check 'app, link and list entry are gone' (-not (Test-Path $app) -and -not (Test-Path $link) -and -not (Test-Path $key))
 Check 'the helper is gone' (-not (Get-Process duohelper -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramFiles\DuoHelper"))
