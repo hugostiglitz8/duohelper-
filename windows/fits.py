@@ -14,6 +14,12 @@ def titles(m, key="items"):
     return {i["t"]: i for i in m.get(key) or [] if "t" in i}
 
 
+def front():
+    b = ctypes.create_unicode_buffer(100)
+    u.GetClassNameW(ctypes.c_void_p(u.GetForegroundWindow()), b, 100)
+    return b.value
+
+
 def told():
     return log.read_text() if log.exists() else ""
 
@@ -48,15 +54,22 @@ check("dark or light, as the taskbar", p.last.get("look"), {"type": "look", "dar
 
 def icons():
     log.write_text("")
-    m = p.ask("extras")
-    s = time.time(); m = p.ask("extras")
-    print(f"   {time.time() - s:.2f} s", [(i["name"], i["app"], len(i["png"])) for i in m["items"]])
+    was = front()
+    for _ in range(4):
+        s = time.time(); m = p.ask("extras")
+        print(f"   {time.time() - s:.2f} s")
+    print("  ", [(i["name"], i["app"], len(i["png"])) for i in m["items"]])
     mixer = next((i for i in m["items"] if i["name"].startswith("Test mixer")), None)
     check("the icons by the clock, with a picture", bool(mixer and len(mixer["png"]) > 200), True)
     check("and Windows' own", any(i["name"].startswith("Volume") for i in m["items"]), True)
+    sound = next((i for i in m["items"] if i["name"] == "Volume"), None)
+    if sound:
+        check("a tap on Windows' own", p.ask("extra", app=sound["app"], n=0)["ok"], True); time.sleep(1)
+        look("fits-tray-volume"); print("   in front:", front())
+        u.keybd_event(27, 0, 0, 0); u.keybd_event(27, 0, 2, 0); time.sleep(1)
     if mixer:
         s = time.time(); m = p.ask("extra", app=mixer["app"], n=0); time.sleep(.5)
-        print(f"   {time.time() - s:.2f} s", m, told().split("\n"))
+        print(f"   {time.time() - s:.2f} s", m, told().split("\n"), front(), "was", was)
         check("a tap clicks it", (m["ok"], "0x202" in told() or "0x400" in told()), (True, True))
         look("fits-tray-click")
         s = time.time(); m = p.ask("extra", app=mixer["app"], n=0, right=True)
@@ -71,6 +84,7 @@ def icons():
             check("did it", told().strip().split("\n")[-1], "picked 12")
             m = p.ask("extra", app=mixer["app"], n=0, right=True)
             p.send(cmd="extra", app=mixer["app"], n=0, close=True); time.sleep(1)
+            print("   in front:", front(), "was", was)
             check("never mind", (bool(titles(m, "menu")), told().strip().split("\n")[-1]), (True, "picked 0"))
 
 

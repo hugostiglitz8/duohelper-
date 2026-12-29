@@ -19,6 +19,8 @@ pub enum Id {
     Own(i64, Own),
     /// One by the clock.
     Icon(extras::Spot),
+    /// Windows' own there: its class, and the first word of its name.
+    System(String, String),
     Line,
 }
 
@@ -62,6 +64,10 @@ pub struct WindowsMenus {
     open: bool,
     /// Buttons that turned out to open something else than a menu.
     others: HashSet<(String, String)>,
+    /// Windows' own icons by the clock, from when the taskbar could be seen.
+    system: Vec<(String, String)>,
+    /// What was in front before we went to the taskbar.
+    from: Option<i64>,
 }
 
 /// "&Save\tCtrl+S"
@@ -147,7 +153,7 @@ fn classic_press(h: i64, menu: isize, i: u32) -> bool {
 impl WindowsMenus {
     pub fn start() -> Option<WindowsMenus> {
         let fields = WindowsFields::start()?;
-        Some(WindowsMenus { uia: automation()?, fields, open: false, others: HashSet::new() })
+        Some(WindowsMenus { uia: automation()?, fields, open: false, others: HashSet::new(), system: vec![], from: None })
     }
 
     /// With everything we ask of a row, all at once.
@@ -349,6 +355,28 @@ impl WindowsMenus {
         buttons.into_iter().map(|(_, r)| r).collect()
     }
 
+    /// The same, and the taskbar comes up if it hides: only then it has them.
+    fn tray_shown(&self) -> Vec<TrayButton> {
+        let seen = |all: &Vec<TrayButton>| {
+            let foot = desk::main_screen().1.rcMonitor.bottom;
+            let at = |b: &TrayButton| unsafe { b.el.CurrentBoundingRectangle() };
+            all.first().is_some_and(|b| at(b).is_ok_and(|r| r.right > r.left && r.bottom <= foot + 2))
+        };
+        let mut all = self.tray_buttons();
+        if !seen(&all) {
+            // Windows' own way to these icons.
+            tap(VK_B, Mods { win: true, ..Default::default() });
+            let end = Instant::now() + Duration::from_millis(2000);
+            while !seen(&all) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(50));
+                all = self.tray_buttons();
+            }
+            // It slides up.
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        all
+    }
+
     /// Those at the right end of the taskbar.
     fn tray_buttons(&self) -> Vec<TrayButton> {
         let all = || unsafe {
@@ -368,8 +396,9 @@ impl WindowsMenus {
     }
 
     fn click_icon(&self, s: &extras::Spot, right: bool) -> bool {
+        let buttons = self.tray_shown();
         let Some(mut at) = extras::place(s) else { return false };
-        let arrow = self.tray_buttons().into_iter().find(|b| b.arrow);
+        let arrow = buttons.into_iter().find(|b| b.arrow);
         let of_arrow = arrow.as_ref().and_then(|a| unsafe { a.el.CurrentBoundingRectangle() }.ok());
         let hidden = |r: &RECT| of_arrow.is_some_and(|a| ((r.left + r.right) / 2 - (a.left + a.right) / 2).abs() < 4 && (r.top - a.top).abs() < 4);
         if hidden(&at) {
@@ -421,10 +450,18 @@ impl WindowsMenus {
         }
     }
 
-    /// Closes what is behind the arrow, if that is still open.
-    fn shut(&self) {
-        if extras::flyout().is_some_and(|h| unsafe { GetForegroundWindow() } == h) {
-            self.escape();
+    /// Closes what is behind the arrow, if that is still open. Whoever was in front is there again, unless something came.
+    fn shut(&mut self) {
+        let from = self.from.take();
+        let ours = || ["Shell_TrayWnd", "TopLevelWindowForOverflowXamlIsland"].contains(&&class_name(unsafe { GetForegroundWindow() })[..]);
+        if !ours() {
+            return;
+        }
+        self.escape();
+        std::thread::sleep(Duration::from_millis(80));
+        if let Some(h) = from.filter(|_| ours()) {
+            send(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }]);
+            let _ = unsafe { SetForegroundWindow(window(h)) };
         }
     }
 
@@ -461,7 +498,7 @@ impl Menus for WindowsMenus {
                 }
                 return Some((rows, false));
             }
-            Id::Own(..) | Id::Icon(_) | Id::Line => return None,
+            Id::Own(..) | Id::Icon(_) | Id::System(..) | Id::Line => return None,
             Id::Ui(c) => c,
         };
         let before = self.open_now();
@@ -538,7 +575,7 @@ impl Menus for WindowsMenus {
                     Own::All => false,
                 }
             },
-            Id::Icon(_) => self.click(row, false).0,
+            Id::Icon(_) | Id::System(..) => self.click(row, false).0,
             Id::Line => false,
         }
     }
@@ -580,11 +617,25 @@ impl Menus for WindowsMenus {
 
     fn icons(&mut self) -> Option<Vec<Icon<Id>>> {
         let mut out = extras::apps();
-        for b in self.tray_buttons().into_iter().filter(|b| !b.app && !b.arrow) {
+        let start = Instant::now();
+        let word = |b: TrayButton| (b.class, b.name.split_whitespace().next().unwrap_or("").to_string());
+        let mut all = self.tray_buttons();
+        if all.is_empty() && self.system.is_empty() {
+            self.from = Some(number(unsafe { GetForegroundWindow() }));
+            all = self.tray_shown();
+            self.shut();
+        }
+        let seen: Vec<_> = all.into_iter().filter(|b| !b.app && !b.arrow).map(word).collect();
+        if !seen.is_empty() {
+            self.system = seen;
+        }
+        if start.elapsed() > Duration::from_millis(1000) {
+            eprintln!("duohelper: the taskbar took {:?} for its icons", start.elapsed());
+        }
+        for (class, first) in self.system.clone() {
             // The first word says what it is, in Windows' language; the class
             // helps where that isn't English.
-            let first = b.name.split_whitespace().next().unwrap_or("");
-            let sign = match (first, &b.class[..]) {
+            let sign = match (&first[..], &class[..]) {
                 ("Volume", _) => 0xE767,
                 ("Network", _) | (_, "SystemTray.AccentButton") => 0xE701,
                 ("Clock", _) | (_, "SystemTray.OmniButtonLeft") => 0xE823,
@@ -592,19 +643,22 @@ impl Menus for WindowsMenus {
                 ("Notifications", _) => 0xEA8F,
                 _ => 0xE712,
             };
-            let Some(c) = self.fields.control(b.el) else { continue };
-            let name = b.name.lines().next().unwrap_or("").to_string();
-            let row = Row { id: Id::Ui(c), title: name.clone(), key: String::new(), tick: false, on: true, sub: false };
-            out.push(Icon { app: format!("{} {first}", b.class), name, program: String::new(), png: extras::sign(sign), size: (24.0, 24.0), row });
+            let row = Row { id: Id::System(class.clone(), first.clone()), title: first.clone(), key: String::new(), tick: false, on: true, sub: false };
+            out.push(Icon { app: format!("{class} {first}"), name: first, program: String::new(), png: extras::sign(sign), size: (24.0, 24.0), row });
         }
         Some(out)
     }
 
     fn click(&mut self, icon: &Row<Id>, right: bool) -> (bool, Rows) {
         let before = self.all_open();
+        self.from = Some(number(unsafe { GetForegroundWindow() }));
         let ok = match &icon.id {
             Id::Icon(s) => self.click_icon(s, right),
-            Id::Ui(c) => if right { self.right_click(&c.el) } else { self.act(&c.el) },
+            Id::System(class, first) => {
+                let same = |b: &TrayButton| b.class == *class && b.name.split_whitespace().next().unwrap_or("") == first;
+                let b = self.tray_shown().into_iter().find(same);
+                b.is_some_and(|b| if right { self.right_click(&b.el) } else { self.act(&b.el) })
+            }
             _ => false,
         };
         if !ok {
