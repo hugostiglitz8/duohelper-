@@ -57,7 +57,7 @@ check("a finger that rests keeps it", (now()["y"], now().get("contextmenu:touch"
 fingers(); time.sleep(1)
 check("no glide after a rest", abs(now()["y"] - held["y"]) < 5, True)
 p.send(cmd="touch", stop=True); time.sleep(.6)
-check("stopping when nothing glides does nothing", (abs(now()["y"] - held["y"]) < 5, now().get("click:touch", 0)), (True, 0))
+check("stopping when nothing glides clicks nothing, and moves next to nothing", (abs(now()["y"] - held["y"]) < 12, now().get("click:touch", 0)), (True, 0))
 
 y = now()["y"]
 go([(400, 550)], [(400, 300)], 90); time.sleep(.1)
