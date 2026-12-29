@@ -25,8 +25,9 @@ pub fn start() -> Option<Sender<Value>> {
 fn run(rx: Receiver<Value>) {
     let (mut touches, mut pace) = (Touches::default(), Pace::default());
     let mut heard = Instant::now();
-    // Where the last one was lifted: it may still glide there.
+    // Where the last one was lifted out of a movement: it may still glide there.
     let mut last: Option<(Contact, Instant)> = None;
+    let (mut spot, mut moved) = ((0, 0), Instant::now());
     // A finger is on the phone since then. If it swipes, that stops the glide.
     let mut stop: Option<Instant> = None;
     loop {
@@ -69,7 +70,11 @@ fn run(rx: Receiver<Value>) {
         }
         let now = touches.read(&m, |x, y| within(x, y, EDGE), |x, y| within(x, y, 0.0));
         if let Some(c) = now.iter().rfind(|c| c.phase == Phase::Up).filter(|_| !touches.any()) {
-            last = Some((*c, Instant::now()));
+            // After a rest nothing glides, and stopping would only shake the page.
+            last = (moved.elapsed() < Duration::from_millis(150)).then(|| (*c, Instant::now()));
+        }
+        if let Some(c) = now.iter().find(|c| c.phase == Phase::Move).filter(|c| (c.x, c.y) != spot) {
+            (spot, moved) = ((c.x, c.y), Instant::now());
         }
         inject(&now);
     }

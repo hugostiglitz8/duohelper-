@@ -301,11 +301,21 @@ if "fit" in p.last["hello"]["features"]:
     time.sleep(14)
     check("normal screens are back", screen(), before)
     check("all as before", screens(), all_before)
-    time.sleep(3)
-    r = (ctypes.c_long * 4)()
-    u.GetWindowRect(ctypes.c_void_p(note["n"]), r)
-    now = list(r)
+    now = None
+    for i in range(20):  # Windows may move them late
+        r = (ctypes.c_long * 4)()
+        u.GetWindowRect(ctypes.c_void_p(note["n"]), r)
+        if list(r) != now:
+            now = list(r)
+            print(f"   Notepad {i / 2} s later", now)
+        time.sleep(.5)
     print("in front:", [w["app"] for w in Phone().ask("windows", pictures=False)["windows"]][:2])
+    log = os.path.join(os.environ["LOCALAPPDATA"], "DuoHelper.log")
+    print("helper's log:", open(log, errors="replace").read()[-1500:] if os.path.exists(log) else None)
+    for w in Phone().ask("windows", pictures=False)["windows"]:
+        box = (ctypes.c_long * 4)()
+        u.GetWindowRect(ctypes.c_void_p(w["n"]), box)
+        print("  ", w["app"], "minimized" if w["min"] else list(box))
     print("Notepad", small, "->", now)  # often two pixels off, after the other scaling
     check("Notepad is where it was", (bool(u.IsZoomed(ctypes.c_void_p(note["n"]))), all(abs(a - b) < 5 for a, b in zip(small, now))), (False, True))
     check("Edge isn't left minimized", bool(u.IsIconic(ctypes.c_void_p(web["n"]))), False)

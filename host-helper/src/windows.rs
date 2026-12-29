@@ -32,6 +32,7 @@ use crate::typing::OnAnswer;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::os::windows::io::IntoRawHandle;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -273,23 +274,61 @@ impl Windows {
         if homes.is_empty() {
             return;
         }
+        // Minimized meanwhile, or then: that stays.
+        let homes: Vec<(i64, WINDOWPLACEMENT)> = homes
+            .into_iter()
+            .filter(|(h, _)| !unsafe { IsIconic(*h) }.as_bool() || away.contains(h))
+            .map(|(h, p)| (number(h), p))
+            .collect();
         // Twice: a window that is still getting used to the other scaling ends up
         // a few pixels off.
         for _ in 0..2 {
-            for (h, mut p) in homes.iter().copied() {
-                unsafe {
-                    // Minimized meanwhile, or then: that stays.
-                    if !IsWindow(Some(h)).as_bool() || IsIconic(h).as_bool() && !away.contains(&h) {
-                        continue;
-                    }
-                    p.flags |= WPF_ASYNCWINDOWPLACEMENT; // the app may be stuck
-                    if p.showCmd != SW_SHOWMAXIMIZED.0 as u32 {
-                        p.showCmd = SW_SHOWNOACTIVATE.0 as u32;
-                    }
-                    let _ = SetWindowPlacement(h, &p);
+            homes.iter().for_each(|&(n, p)| put_back(n, p));
+            std::thread::sleep(Duration::from_millis(700));
+        }
+        // Seconds later Windows sometimes moves them all once more, to where it
+        // thinks they were on this screen. Until somebody uses the computer again
+        // they go back.
+        let (mine, from, input) = (HOMING.fetch_add(1, Ordering::SeqCst) + 1, Instant::now(), last_input());
+        std::thread::spawn(move || {
+            while from.elapsed() < Duration::from_secs(12) {
+                std::thread::sleep(Duration::from_millis(400));
+                if HOMING.load(Ordering::SeqCst) != mine || last_input() != input {
+                    return;
+                }
+                let moved: Vec<_> = homes.iter().filter(|(n, p)| strayed(*n, p)).collect();
+                if !moved.is_empty() {
+                    eprintln!("duohelper: Windows moved {} windows after {:?}, they go back", moved.len(), from.elapsed());
+                    moved.into_iter().for_each(|&(n, p)| put_back(n, p));
                 }
             }
-            std::thread::sleep(Duration::from_millis(700));
+        });
+    }
+}
+
+/// Goes up when the windows' old places don't count any more.
+static HOMING: AtomicU32 = AtomicU32::new(0);
+
+fn last_input() -> u32 {
+    let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, ..Default::default() };
+    let _ = unsafe { GetLastInputInfo(&mut i) };
+    i.dwTime
+}
+
+fn strayed(n: i64, p: &WINDOWPLACEMENT) -> bool {
+    let mut now = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    let open = unsafe { !IsIconic(window(n)).as_bool() && GetWindowPlacement(window(n), &mut now).is_ok() };
+    open && now.rcNormalPosition != p.rcNormalPosition
+}
+
+fn put_back(n: i64, mut p: WINDOWPLACEMENT) {
+    p.flags |= WPF_ASYNCWINDOWPLACEMENT; // the app may be stuck
+    if p.showCmd != SW_SHOWMAXIMIZED.0 as u32 {
+        p.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+    }
+    unsafe {
+        if IsWindow(Some(window(n))).as_bool() {
+            let _ = SetWindowPlacement(window(n), &p);
         }
     }
 }
@@ -458,6 +497,7 @@ impl Host for Windows {
     }
 
     fn fit(&mut self, w: u32, h: u32) -> Result<(u32, u32), String> {
+        HOMING.fetch_add(1, Ordering::SeqCst);
         if !screens::fitted() && self.homes.is_empty() {
             for h in alt_tab_windows() {
                 let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
