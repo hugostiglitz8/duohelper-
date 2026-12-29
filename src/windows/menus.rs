@@ -458,10 +458,13 @@ impl WindowsMenus {
             return;
         }
         self.escape();
-        std::thread::sleep(Duration::from_millis(80));
-        if let Some(h) = from.filter(|_| ours()) {
-            send(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }]);
-            let _ = unsafe { SetForegroundWindow(window(h)) };
+        // The flyout takes a moment to go, and gives way to the taskbar.
+        for _ in 0..5 {
+            std::thread::sleep(Duration::from_millis(100));
+            if let Some(h) = from.filter(|_| ours() || unsafe { GetForegroundWindow() }.is_invalid()) {
+                send(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }]);
+                let _ = unsafe { SetForegroundWindow(window(h)) };
+            }
         }
     }
 

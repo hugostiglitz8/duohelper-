@@ -70,6 +70,7 @@ def icons():
     if mixer:
         s = time.time(); m = p.ask("extra", app=mixer["app"], n=0); time.sleep(.5)
         print(f"   {time.time() - s:.2f} s", m, told().split("\n"), front(), "was", was)
+        check("nothing came, so the window before is in front again", front(), was)
         check("a tap clicks it", (m["ok"], "0x202" in told() or "0x400" in told()), (True, True))
         look("fits-tray-click")
         s = time.time(); m = p.ask("extra", app=mixer["app"], n=0, right=True)
