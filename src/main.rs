@@ -12,6 +12,8 @@ mod taskbar;
 mod toolbar;
 #[cfg(any(windows, test))]
 mod touch;
+#[cfg(any(windows, test))]
+mod tray;
 mod typing;
 
 #[cfg(target_os = "linux")]

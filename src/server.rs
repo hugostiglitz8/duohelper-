@@ -278,6 +278,8 @@ pub trait Host {
     fn fits_computers(&mut self) -> bool {
         true
     }
+    /// Who is connected, by name. Told twice a second.
+    fn devices(&mut self, _: Vec<String>) {}
     /// Told twice a second while a phone is there, and once when it has left.
     fn follow(&mut self, _: Posture) {}
     /// Every window, the one used last first. The rest down to `picture` is only
@@ -1052,6 +1054,11 @@ impl<H: Host> Server<H> {
             self.host.microphone(false);
         }
         self.follow();
+        let here = self.clients.values().filter(|c| !c.taken);
+        let mut here: Vec<_> = here.map(|c| c.device.as_ref().map_or("A device".into(), |d| d.name.clone())).collect();
+        here.sort();
+        here.dedup();
+        self.host.devices(here);
         if self.clients.is_empty() {
             return;
         }

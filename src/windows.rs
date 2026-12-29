@@ -24,6 +24,8 @@ mod taskbar;
 mod toolbar;
 #[path = "windows/touch.rs"]
 mod touch;
+#[path = "windows/tray.rs"]
+mod tray;
 
 use crate::desk::Desk;
 use crate::remote::Act;
@@ -521,6 +523,10 @@ impl Host for Windows {
     /// size as soon as it can, and the monitor would lose the one it was given.
     fn fits_computers(&mut self) -> bool {
         screens::ours() || screens::virtual_ones_rest()
+    }
+
+    fn devices(&mut self, names: Vec<String>) {
+        tray::devices(names);
     }
 
     fn follow(&mut self, p: Posture) {
