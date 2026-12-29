@@ -273,21 +273,31 @@ impl Windows {
         if homes.is_empty() {
             return;
         }
-        // Twice: a window that is still getting used to the other scaling ends up
-        // a few pixels off.
-        for _ in 0..2 {
+        // At least twice, and until they stay: a window that is still getting used
+        // to the other scaling moves once more by itself, on a busy computer late.
+        for round in 0..6 {
+            let mut all_there = true;
             for (h, mut p) in homes.iter().copied() {
                 unsafe {
                     // Minimized meanwhile, or then: that stays.
                     if !IsWindow(Some(h)).as_bool() || IsIconic(h).as_bool() && !away.contains(&h) {
                         continue;
                     }
+                    let mut now = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+                    let there = GetWindowPlacement(h, &mut now).is_ok() && now.rcNormalPosition == p.rcNormalPosition;
+                    if round > 1 && there {
+                        continue;
+                    }
+                    all_there = false;
                     p.flags |= WPF_ASYNCWINDOWPLACEMENT; // the app may be stuck
                     if p.showCmd != SW_SHOWMAXIMIZED.0 as u32 {
                         p.showCmd = SW_SHOWNOACTIVATE.0 as u32;
                     }
                     let _ = SetWindowPlacement(h, &p);
                 }
+            }
+            if round > 1 && all_there {
+                break;
             }
             std::thread::sleep(Duration::from_millis(700));
         }
