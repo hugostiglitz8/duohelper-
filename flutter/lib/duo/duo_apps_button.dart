@@ -55,8 +55,9 @@ class DuoAppsColumn extends ChangeNotifier {
 
   double get right => screen.width - button.left + 12;
 
+  /// It scrolls along with the apps, which went by behind it (the owner, 2026-12-28).
   Offset get libraryAt => Offset(screen.width - right - round / 2,
-      column.base + column.pitch / 2 + 10 + round / 2);
+      column.base + column.scroll + column.pitch / 2 + 10 + round / 2);
 
   /// The button is as low as the App Library: only a finger that went down from
   /// there means that.
@@ -437,17 +438,6 @@ class _Column extends StatelessWidget {
               child: Stack(clipBehavior: Clip.none, children: [
                 DuoAppIcon(id: a.id, name: a.name, size: size),
                 if (n > 1) Positioned(right: -5, top: -5, child: DuoCount(n)),
-                // As in the dock: a dot for the one in front.
-                if (a.id == DuoAppsLink.instance.front)
-                  Positioned(
-                    right: -11,
-                    top: size / 2 - 2.5,
-                    child: Container(
-                        width: 5,
-                        height: 5,
-                        decoration: const BoxDecoration(
-                            color: Colors.white, shape: BoxShape.circle)),
-                  ),
               ]),
             ),
           ]),

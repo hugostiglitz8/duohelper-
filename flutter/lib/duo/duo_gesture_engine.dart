@@ -27,6 +27,9 @@
 // Center, three-finger tap = Look Up, four fingers up/down = Mission Control and
 // App Expose, together/apart = the apps and the desktop.
 // Also ours: tap, then touch again and slide = drag (like a MacBook).
+// With a Windows computer Direct can hand the fingers over as they are, once
+// they swipe, pinch or turn ([DuoGestureSink.touchBegins]): Windows scrolls,
+// glides and zooms by itself then. A tap, a hold and a drag stay the mouse's.
 // Where the help gives no number (how long is a hold?) the values are guesses.
 
 import 'dart:async';
@@ -43,7 +46,8 @@ class DuoGestureOptions {
   bool direct = false;
   bool swipeToScroll = true; // Direct: one finger scrolls
   bool holdRightClick = true; // off: touch and hold only drags
-  bool scrolls = false; // Trackpad: the scroll button is held, one finger scrolls
+  bool scrolls =
+      false; // Trackpad: the scroll button is held, one finger scrolls
   bool mac = false; // a Mac's trackpad
   double width = 0; // of that trackpad
 }
@@ -75,6 +79,17 @@ abstract class DuoGestureSink {
   void rotate(double radians); // since the last call, clockwise
   void rotateEnd();
   void swipe(int fingers, DuoSwipe direction);
+
+  /// Direct: these fingers begin to move, by [slide] so far. True: the computer
+  /// gets them as real ones, with [touches], instead of a scroll or a pinch.
+  bool touchBegins(int fingers, Offset slide) => false;
+
+  /// The ones that are down now, by their numbers; none: all lifted, and
+  /// [glides] if that was a flick.
+  void touches(Map<int, Offset> at, Duration time, {bool glides = false}) {}
+
+  /// They are for something else after all: nothing is tapped.
+  void touchOff() {}
 
   /// Three fingers dragging in Direct; true = used (moves a zoomed picture).
   bool threeFingerPan(Offset delta) => false;
@@ -147,6 +162,7 @@ enum _Mode {
   scroll,
   pinch,
   rotate,
+  touch,
   multi,
   done
 }
@@ -189,6 +205,7 @@ class DuoGestureEngine {
     _tripleTimer?.cancel();
     _pairTimer?.cancel();
     if (_mode == _Mode.drag) sink.release();
+    if (_mode == _Mode.touch) sink.touchOff();
     _mode = _Mode.idle;
     _f.clear();
   }
@@ -246,6 +263,14 @@ class DuoGestureEngine {
           _startMulti();
         }
         break;
+      case _Mode.touch:
+        if (_f.length > 2 && age < _kTogether) {
+          sink.touchOff();
+          _startMulti();
+        } else {
+          _touch(e.timeStamp);
+        }
+        break;
       case _Mode.multi:
         _reach0 = _reach();
         break;
@@ -268,6 +293,7 @@ class DuoGestureEngine {
         if (options.direct) {
           if (options.swipeToScroll &&
               e.timeStamp - _t0 < DuoTuning.pause.time) {
+            if (_startTouch(f.pos - f.start, e.timeStamp)) return;
             sink.moveTo(f.start);
             _mode = _Mode.scroll;
             sink.scrollBegins(1);
@@ -324,6 +350,10 @@ class DuoGestureEngine {
         _measure();
         sink.rotate(_turn(_angle - was));
         break;
+      case _Mode.touch:
+        _recent.add((e.timeStamp, delta / _f.length.toDouble()));
+        _touch(e.timeStamp);
+        break;
       case _Mode.multi:
         _multi(delta / _f.length.toDouble());
         break;
@@ -343,6 +373,8 @@ class DuoGestureEngine {
       // iOS took the touch (home swipe, a call): finish without clicking.
       if (_mode == _Mode.drag) {
         sink.release();
+      } else if (_mode == _Mode.touch) {
+        sink.touchOff();
       } else {
         _endTwo(glide: false);
       }
@@ -351,6 +383,9 @@ class DuoGestureEngine {
     }
     if (_f.isNotEmpty) {
       switch (_mode) {
+        case _Mode.touch:
+          _touch(now);
+          break;
         case _Mode.drag:
           if (pointer == _dragFinger) _dragFinger = _f.keys.last;
           break;
@@ -399,6 +434,9 @@ class DuoGestureEngine {
       case _Mode.rotate:
         _endTwo(glide: true, now: now);
         break;
+      case _Mode.touch:
+        sink.touches(const {}, now, glides: _speed(now).distance >= 120);
+        break;
       case _Mode.multi:
         if (quick && _swiped.distance < DuoTuning.slop.value * 2)
           _multiTap(f.start);
@@ -441,6 +479,26 @@ class DuoGestureEngine {
     _dragPos = _f.values.first.start;
     sink.press();
   }
+
+  /// The computer gets the fingers themselves from now on.
+  bool _startTouch(Offset slide, Duration now) {
+    if (!options.direct || !sink.touchBegins(_f.length, slide)) return false;
+    _mode = _Mode.touch;
+    _recent.clear();
+    sink.touches({for (final f in _f.entries) f.key: f.value.start}, now);
+    _touch(now);
+    return true;
+  }
+
+  void _touch(Duration now) =>
+      sink.touches({for (final f in _f.entries) f.key: f.value.pos}, now);
+
+  /// Points per second, over the last moment.
+  Offset _speed(Duration now) =>
+      _recent
+          .where((r) => now - r.$1 <= const Duration(milliseconds: 80))
+          .fold(Offset.zero, (Offset a, r) => a + r.$2) /
+      0.08;
 
   void _drag(Offset delta) {
     if (options.direct) {
@@ -504,16 +562,19 @@ class DuoGestureEngine {
         _mode = _Mode.done;
         return sink.padGesture(DuoPadGesture.notifications);
       }
+      if (_startTouch(slide, now)) return;
       if (options.direct) sink.moveTo(_c0);
       _mode = _Mode.scroll;
       sink.scrollBegins(2);
       _recent.clear();
       _scroll(slide, now);
     } else if (spread >= 14 && spread >= arc * 1.2) {
+      if (_startTouch(slide, now)) return;
       if (options.direct) sink.moveTo(_c0);
       _mode = _Mode.pinch;
       sink.pinch(_span / _span0, _centre());
     } else if (turn >= 0.2 && arc >= 10) {
+      if (_startTouch(slide, now)) return;
       if (options.direct) sink.moveTo(_c0);
       _mode = _Mode.rotate;
       sink.rotate(_turn(_angle - _angle0));
@@ -531,9 +592,7 @@ class DuoGestureEngine {
       case _Mode.scroll:
         var v = Offset.zero;
         if (glide) {
-          final r = _recent
-              .where((r) => now - r.$1 <= const Duration(milliseconds: 80));
-          v = r.fold(Offset.zero, (Offset a, r) => a + r.$2) / 0.08;
+          v = _speed(now);
         }
         sink.scrollEnd(v);
         break;

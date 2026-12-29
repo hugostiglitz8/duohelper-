@@ -142,6 +142,31 @@ both = visit("both in use")
 check("that was with both in use", both.count("#MTT"), 3)
 killed("both in use", both)
 
+# Off while nobody is connected: then a Mac may have one as well.
+ours = [d.name for d in adapters() if "Virtual Display" in d.text]
+for i, n in enumerate(real):
+    place(n, -1024 * i, 1024, 768, 0, primary=i == 0)
+for n in ours:
+    place(n, 0, 0, 0, 0)
+u.ChangeDisplaySettingsExW(None, None, None, 0, None)
+time.sleep(4)
+off = visit("both off")
+check("that was with none in use", off.count("#MTT"), 1)  # the phone's line
+killed("both off", off)
+s, ask, features = phone(monitor=True)
+check("now a computer is offered one", "fit" in features, True)
+for w, h in [(1512, 944), (1728, 1080)]:
+    r = ask("fit", cmd="fit", w=w, h=h)
+    check(f"a computer: {w}x{h}", (r.get("w"), r.get("h")), (w * 2, h * 2))
+    now = screens()
+    check("the only one, 120 Hz, twice as big", (now.count("Screen {"), "hz: 120" in now, "Some(200)" in now), (1, True, True))
+s.sendall(b'{"cmd":"unfit"}\n'); time.sleep(6)
+check("a computer: its button brings the real ones back", screens(), off)
+check("and again", ask("fit", cmd="fit", w=1512, h=944).get("w"), 3024)
+s.shutdown(2); s.close()
+time.sleep(27)
+check("a computer: all as before", screens(), off)
+
 check("the settings from before are kept", settings.with_name("vdd_settings.before-duohelper.xml").exists(), True)
 print("FAILED: " + ", ".join(failed) if failed else "ALL OK")
 sys.exit(bool(failed))

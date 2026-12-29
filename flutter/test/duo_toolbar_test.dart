@@ -67,6 +67,15 @@ void main() {
         700);
   });
 
+  test('nothing over the sidebar (Finder): that goes too', () {
+    const area = Rect.fromLTWH(0, 0, 1, .06),
+        own = Rect.fromLTWH(.01, .02, .08, .02);
+    expect(duoToolbarGap(area, own).wide, closeTo(.09, .001));
+    expect(duoToolbarGap(area, own, .28).wide, closeTo(.28, .001));
+    // A button right beside the lights, or a second row below them.
+    expect(duoToolbarGap(area, own, .05).wide, closeTo(.09, .001));
+  });
+
   test("the gap of the window's own lights", () {
     // Safari, 52 high; with tabs below it 90.
     const lights = Rect.fromLTWH(20, 19, 54, 14);

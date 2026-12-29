@@ -9,6 +9,8 @@
 // - The shells go on when the phone leaves, and are there again next time.
 // - The buttons are where a session's are (duo_rail.dart), in the look picked
 //   there: Fixed Vertical Bar or Floating Buttons. The text never runs under them.
+//   Floating ones can be swiped away as in a session (the owner, build 128), and the
+//   text gets their room.
 // - The row above the keyboard looks like a session's (duo_keybar.dart), with what
 //   a terminal needs: esc, tab, control, option, arrows, copy or paste.
 // - A keypad in the keyboard's place (duo_terminal_keypad.dart), and a list of
@@ -31,6 +33,7 @@ import 'package:flutter_hbb/duo/duo_icons.dart';
 import 'package:flutter_hbb/duo/duo_island.dart' show duoOnRegularPhone;
 import 'package:flutter_hbb/duo/duo_keybar.dart';
 import 'package:flutter_hbb/duo/duo_rail.dart';
+import 'package:flutter_hbb/duo/duo_rail_hide.dart';
 import 'package:flutter_hbb/duo/duo_remote.dart' show duoLastSessionClosed;
 import 'package:flutter_hbb/duo/duo_status.dart';
 import 'package:flutter_hbb/duo/duo_terminal_commands.dart';
@@ -164,6 +167,7 @@ class _DuoTerminalPageState extends State<DuoTerminalPage>
   late _Computer _on;
   final _latch = DuoLatch();
   final _computersKey = GlobalKey();
+  final _hide = DuoHide(); // not the session's: here they start on the screen
   bool _pad = false;
   double _typing = 0; // height of Apple's keyboard
   bool _leaving = false, _guarded = false;
@@ -206,6 +210,7 @@ class _DuoTerminalPageState extends State<DuoTerminalPage>
     duoStatusBottom.removeListener(_changed);
     duoStatusEnd.removeListener(_changed);
     duoViewChanged.removeListener(_changed);
+    _hide.position.dispose();
     super.dispose();
     for (final c in _computers) {
       c.close();
@@ -537,6 +542,38 @@ class _DuoTerminalPageState extends State<DuoTerminalPage>
   void _pinched() =>
       bind.mainSetLocalOption(key: kDuoOptionTerminalSize, value: '$_size');
 
+  // ---------------------------------------------------------------- swiping away
+
+  bool get _away => duoFullScreen && _hide.hidden;
+
+  /// How far the text stays from the right edge. The computer hears of a new
+  /// width once, when the finger has let go.
+  double _right(MediaQueryData mq) {
+    if (!_away) return duoRailColumnWidth(mq);
+    // Only on the folded Duo that is the column for the clock, not shown now.
+    final column = !duoOnRegularPhone && mq.viewPadding.right >= 40;
+    if (!column) return max(4, mq.viewPadding.right);
+    // On its side the camera is at the bottom, beside the last lines.
+    return [
+      for (final c in duoCameras(mq.size))
+        if (c.center.dy > mq.size.height / 2) mq.size.width - c.left + 4
+    ].fold(4.0, max);
+  }
+
+  void _dropped(DragEndDetails d) {
+    _hide.drop(d.velocity.pixelsPerSecond.dx);
+    _changed();
+  }
+
+  Widget _swipes(double width, {Widget? child}) => GestureDetector(
+        behavior: HitTestBehavior.translucent, // the text is under it
+        dragStartBehavior: DragStartBehavior.down, // every bit counts
+        excludeFromSemantics: true,
+        onHorizontalDragUpdate: (d) => _hide.drag(d.delta.dx, width),
+        onHorizontalDragEnd: _dropped,
+        child: child,
+      );
+
   // ---------------------------------------------------------------- the page
 
   @override
@@ -549,6 +586,16 @@ class _DuoTerminalPageState extends State<DuoTerminalPage>
     final up = max(mq.viewInsets.bottom, padHeight);
     // The open phone on its side has room for the lists beside the terminal.
     final beside = mq.size.width >= 900 && mq.size.height >= 560;
+    final column = duoRailColumnWidth(mq), right = _right(mq);
+    final top = max(mq.viewPadding.top, 6.0);
+    // The text goes on below the camera, the tabs stop beside it.
+    final camera = right >= column
+        ? 0.0
+        : [
+            for (final c in duoCameras(mq.size))
+              if (c.center.dy < mq.size.height / 2) c.bottom + 4
+          ].fold(0.0, max);
+    final head = max(48.0, camera - top);
     return PopScope(
       canPop: false, // a swipe from the edge is for the terminal
       child: Scaffold(
@@ -559,8 +606,8 @@ class _DuoTerminalPageState extends State<DuoTerminalPage>
           child: Stack(children: [
             Positioned.fill(
               left: mq.viewPadding.left,
-              right: duoRailColumnWidth(mq),
-              top: max(mq.viewPadding.top, 6),
+              right: right,
+              top: top,
               bottom: max(up, low),
               child: Row(children: [
                 if (beside) ...[
@@ -569,7 +616,12 @@ class _DuoTerminalPageState extends State<DuoTerminalPage>
                 ],
                 Expanded(
                   child: Column(children: [
-                    _head(),
+                    Container(
+                        height: head,
+                        alignment: Alignment.topLeft,
+                        padding: EdgeInsets.only(
+                            right: camera > 0 ? column - right : 0),
+                        child: _head()),
                     Expanded(
                       // The room for the camera is taken off above already.
                       child: MediaQuery.removePadding(
@@ -591,12 +643,31 @@ class _DuoTerminalPageState extends State<DuoTerminalPage>
                 ),
               ]),
             ),
+            // On the buttons or a bit beside them, and from the edge once they
+            // are away. Not over the tabs, which scroll sideways.
+            if (duoFullScreen)
+              Positioned(
+                  top: top + head,
+                  right: 0,
+                  bottom: up,
+                  width: _away ? kDuoEdgeZone : column + kDuoRailReach,
+                  child: _swipes(column)),
             Positioned(
                 top: 0,
                 right: 0,
                 bottom: up,
-                width: duoRailColumnWidth(mq),
-                child: _rail(mq, up: up > 0, lists: !beside)),
+                width: column,
+                child: AnimatedBuilder(
+                    animation: _hide.position,
+                    child: _rail(mq, up: up > 0, lists: !beside),
+                    builder: (_, rail) {
+                      final x = duoFullScreen ? _hide.position.value : 0.0;
+                      return Offstage(
+                          offstage: x >= 1,
+                          child: Transform.translate(
+                              offset: Offset(x * (column + 8), 0),
+                              child: rail));
+                    })),
             if (_pad)
               Positioned(
                   left: 0,
@@ -763,8 +834,11 @@ class _DuoTerminalPageState extends State<DuoTerminalPage>
         final fit =
             duoRailFit([for (final g in groups) g.$1], heights, start, end - 6);
         final left = max(0.0, duoRailLeft(mq));
-        Widget capsule(List<Widget> b) =>
-            DuoRailCapsule(glass: glass, children: b);
+        Widget capsule(List<Widget> b) {
+          final it = DuoRailCapsule(glass: glass, children: b);
+          return glass ? _swipes(duoRailColumnWidth(mq), child: it) : it;
+        }
+
         return Stack(clipBehavior: Clip.none, children: [
           if (fit != null)
             for (final (i, g) in groups.indexed)

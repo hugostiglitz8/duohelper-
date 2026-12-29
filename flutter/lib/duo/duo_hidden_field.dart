@@ -12,29 +12,49 @@
 //    beat (build 120): RustDesk on a Mac takes 24 ms or more for each, and iOS
 //    may ask for the next word before that. It was too fast to control, too. So
 //    we set the pace.
+//  - that pace is as much as RustDesk's own keys can do, and the owner wanted it
+//    faster still (build 128). So once it is fast, our helper presses as many
+//    again ([DuoAtEnd.press]): it needs a millisecond for each, nothing piles up
 
 import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_hbb/common.dart' show gFFI;
+import 'package:flutter_hbb/duo/duo_actions.dart' show duoKeyElsewhere;
 import 'package:flutter_hbb/duo/duo_keyboard.dart';
+import 'package:flutter_hbb/duo/duo_library.dart';
 
 /// A change somewhere among the ones, moved to the end.
 class DuoAtEnd extends TextInputFormatter {
   /// The most that a delete of many ones at once may leave the computer to do.
-  static const ahead = 3;
+  /// More only if iOS asks so seldom that [pace] can't be kept with them: with 3
+  /// each time the fast part was slower than the single ones before it (the owner,
+  /// build 126). Even [most] are done in 150 ms.
+  static const ahead = 3, most = 5;
 
   /// So long for each one: 30 a second. As fast as the Mac could was too fast to
   /// stop in time, 20 too slow (the owner). Not under [perKey], or they pile up.
   static const pace = Duration(milliseconds: 33);
 
-  /// It begins half as fast, for so long.
-  static const slowPace = Duration(milliseconds: 66),
-      slowFor = Duration(milliseconds: 1000);
+  /// It begins slower, 20 a second, for so long.
+  static const slowPace = Duration(milliseconds: 50),
+      slowFor = Duration(milliseconds: 700);
 
   /// What a Mac needs for one key press: down and up, 12 ms each, and some more.
   static const perKey = Duration(milliseconds: 30);
+
+  /// With the helper's: 40 a second, and from [fastFrom] on 60. Not more than
+  /// [mostMore] of them at once, however seldom iOS asks.
+  static const faster = Duration(milliseconds: 25),
+      fastest = Duration(microseconds: 16667),
+      fastFrom = Duration(milliseconds: 1500);
+  static const mostMore = 10;
+
+  /// Delete, so many times, past RustDesk.
+  @visibleForTesting
+  static void Function(int n) press = duoDeleteMore;
 
   // Not the time of day, which can be set back.
   static final _watch = Stopwatch()..start();
@@ -47,6 +67,9 @@ class DuoAtEnd extends TextInputFormatter {
   /// iOS takes words: since when, and the last time.
   static Duration _words = Duration.zero, _word = -const Duration(hours: 1);
 
+  /// What there was time for by now, less what went.
+  static double _owed = 0;
+
   /// How many of [wanted] go now: always one for a single delete. [typed] of them
   /// aren't ones, but were typed here: a word that iOS takes back once goes whole,
   /// only one after the other is a held delete.
@@ -58,9 +81,11 @@ class DuoAtEnd extends TextInputFormatter {
       _free += pace;
       return 1;
     }
-    final first = now - _word > const Duration(seconds: 1);
+    final since = now - _word;
+    final first = since > const Duration(seconds: 1);
     if (first) _words = now;
     _word = now;
+    if (first) _owed = 0;
     if (first && typed > 0) {
       _free += perKey * typed;
       return typed;
@@ -68,9 +93,31 @@ class DuoAtEnd extends TextInputFormatter {
     final slow = now - _words < slowFor;
     final each = slow ? slowPace : pace;
     final waiting = ((_free - now).inMilliseconds / each.inMilliseconds).ceil();
-    final int n = min(wanted, max(0, (slow ? 2 : ahead) - waiting));
+    final int goes = first
+        ? ahead
+        : (since.inMilliseconds / each.inMilliseconds)
+            .ceil()
+            .clamp(ahead, most);
+    final int n = min(wanted, max(0, goes - waiting));
     _free += each * n;
+    if (!first && !slow) _more(n, wanted, typed, since, now - _words);
     return n;
+  }
+
+  /// [n] go RustDesk's way: the rest of what there was time for goes the helper's.
+  static void _more(
+      int n, int wanted, int typed, Duration since, Duration held) {
+    // Only among the ones, where nobody has to know how many went. What was typed
+    // here becomes ones too, if it is still held.
+    if (typed > 0) {
+      scheduleMicrotask(() => DuoKeyboardHooks.startOver?.call());
+      return;
+    }
+    final each = held < fastFrom ? faster : fastest;
+    _owed += since.inMicroseconds / each.inMicroseconds - n;
+    final int more = _owed.floor().clamp(0, min(mostMore, wanted));
+    _owed = (_owed - more).clamp(-most.toDouble(), 1.0);
+    if (more > 0) press(more);
   }
 
   /// [newValue] is [was] with something cut off its end.
@@ -119,6 +166,17 @@ class DuoAtEnd extends TextInputFormatter {
         : was + typed;
     return TextEditingValue(
         text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
+}
+
+/// Mac, Windows or Linux, if our helper is there and nothing is held: else it is
+/// RustDesk's pace.
+void duoDeleteMore(int n) {
+  final lib = DuoLibrary.instance, m = gFFI.inputModel;
+  if (duoKeyElsewhere != null || !lib.features.contains('remote')) return;
+  if (!m.keyboardPerm || m.command || m.ctrl || m.alt || m.shift) return;
+  for (var i = 0; i < n; i++) {
+    lib.send?.call({'cmd': 'input', 'k': 'key', 'key': 'VK_BACK'});
   }
 }
 

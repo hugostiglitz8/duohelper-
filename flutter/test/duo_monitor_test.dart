@@ -9,6 +9,7 @@ import 'package:flutter_hbb/duo/duo_apps.dart';
 import 'package:flutter_hbb/duo/duo_gestures.dart';
 import 'package:flutter_hbb/duo/duo_keyboard.dart';
 import 'package:flutter_hbb/duo/duo_monitor.dart';
+import 'package:flutter_hbb/duo/duo_mouse.dart';
 import 'package:flutter_hbb/duo/duo_remote.dart';
 import 'package:flutter_hbb/duo/duo_screen_fit.dart';
 import 'package:flutter_hbb/generated_bridge.dart' hide Display;
@@ -81,6 +82,98 @@ void main() {
     expect(list(kPeerPlatformWindows, 1920, 1080), ['1920x1080', '1280x720']);
     expect(list(kPeerPlatformWindows, 3440, 1440),
         ['3440x1440', '2580x1080', '1720x720']);
+  });
+
+  test('from Larger Text to More Space', () {
+    List<String> list(String platform, double w, double h,
+            {bool plain = true}) =>
+        [
+          for (final o
+              in duoMonitorSteps(platform, Size(w, h), canPlain: plain))
+            '${o.size.width}x${o.size.height}${o.sharp ? '@2' : ''}'
+        ];
+    expect(list(kPeerPlatformMacOS, 3840, 2160), [
+      '1600x900@2',
+      '1920x1080@2',
+      '2304x1296@2',
+      '2560x1440@2',
+      '3008x1692@2'
+    ]);
+    expect(list(kPeerPlatformMacOS, 1920, 1080),
+        ['1280x720', '1600x900', '1920x1080']);
+    expect(list(kPeerPlatformMacOS, 2560, 1440),
+        ['1280x720@2', '1600x900', '1920x1080', '2560x1440']);
+    expect(list(kPeerPlatformWindows, 3840, 2160),
+        ['1600x900', '1920x1080', '2560x1440', '3200x1800', '3840x2160']);
+    expect(list(kPeerPlatformMacOS, 5120, 1440),
+        ['2560x720@2', '3200x900', '3840x1080', '4096x1152']);
+  });
+
+  test('the mouse goes by the Mac\'s own settings', () {
+    final m = DuoMouse.instance;
+    addTearDown(() => m
+      ..reset()
+      ..heard(null));
+    m.heard({'speed': 3, 'natural': false, 'linear': true});
+    expect((m.speed, m.natural, m.accelerates), (3.0, false, false));
+    m.speed = .5; // picked on the phone
+    m.heard({'speed': 2.0, 'natural': true, 'linear': false});
+    expect((m.speed, m.natural, m.accelerates), (.5, true, true));
+    m.reset();
+    expect(m.speed, 2.0);
+    m.heard(null); // Windows, or an older DuoDisplay
+    expect((m.speed, m.knows), (1.0, false));
+
+    // Slow is careful, fast goes further, and a faster setting more so.
+    expect(duoMouseGain(1, 1, true), closeTo(1, .05));
+    expect(duoMouseGain(20, 1, true), greaterThan(2.5));
+    expect(duoMouseGain(5, 3, true), greaterThan(2 * duoMouseGain(5, 1, true)));
+    expect(duoMouseGain(1, 1, false), duoMouseGain(20, 1, false));
+  });
+
+  testWidgets('the mouse\'s click is no tap on the phone', (t) async {
+    gFFI.ffiModel.pi.platform = kPeerPlatformMacOS;
+    DuoAppsLink.instance.features = {'fit', 'monitor'};
+    final m = DuoMonitor.instance..preview(gFFI);
+    addTearDown(() {
+      m.stop(gFFI);
+      gFFI.ffiModel.pi.platform = '';
+      DuoAppsLink.instance.features = {};
+    });
+    m.changed(
+        size: const Size(3840, 2160), mouse: true, keyboard: true, hdr: true);
+    m.mouseUsed();
+    await t.pumpWidget(
+        MaterialApp(home: DuoMonitorPhone(ffi: gFFI, typed: () {})));
+    await t.tap(find.text('Display'));
+    await t.pumpAndSettle();
+    expect(find.text('On'), findsOneWidget);
+    await t.ensureVisible(find.text('Resolution'));
+    void click() {
+      m.lastButton = DateTime.now();
+      m.clicks.value++;
+    }
+
+    // The mouse's own word first, then the touch.
+    click();
+    await t.tap(find.text('Resolution'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('recommended'), findsNothing);
+    // The other way around. Beside the sheet it would close it.
+    m.lastButton = DateTime(0);
+    final g = await t.startGesture(const Offset(400, 5));
+    click();
+    await t.pump();
+    await g.up();
+    await t.pumpAndSettle();
+    expect(find.text('More Space'), findsOneWidget);
+    // A finger.
+    m.lastButton = DateTime(0);
+    await t.tap(find.text('Resolution'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('recommended'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
   });
 
   testWidgets('the phone keeps still when turned, but not on a monitor',
@@ -308,7 +401,7 @@ void main() {
     await t.pump();
     AbsorbPointer shield() => t.widget(find
         .ancestor(
-            of: find.byType(DuoRemotePage),
+            of: find.byType(DuoGestureRegion),
             matching: find.byType(AbsorbPointer))
         .first);
     expect(shield().absorbing, true);
@@ -339,13 +432,30 @@ void main() {
     m.mouseUsed();
     await t.pumpWidget(
         MaterialApp(home: DuoMonitorPhone(ffi: gFFI, typed: () {})));
-    await t.tap(find.text('Display settings'));
+    await t.tap(find.text('Display'));
     await t.pumpAndSettle();
-    expect(find.text('Best (2560 × 1440)'), findsOneWidget);
-    await t.tap(find.text('1920 × 1080'));
+    expect(find.text('More Space'), findsOneWidget);
+    // The row: more room, and back.
+    await t.tap(find.bySemanticsLabel('3008 × 1692'));
+    await t.pump();
+    expect('${m.wanted(kPeerPlatformMacOS)}',
+        '(sharp: true, size: Resolution(3008,1692))');
+    await t.tap(find.bySemanticsLabel('2560 × 1440'));
+    await t.pump();
+    expect(m.choice, null);
+    // The list.
+    expect(find.text('1920 × 1080'), findsNothing);
+    await t.tap(find.text('Resolution'));
+    await t.pumpAndSettle();
+    expect(find.text('2560 × 1440 (recommended)'), findsOneWidget);
+    await t.ensureVisible(find.text('1920 × 1080').first);
+    await t.tap(find.text('1920 × 1080').first);
     await t.pump();
     expect('${m.wanted(kPeerPlatformMacOS)}',
         '(sharp: true, size: Resolution(1920,1080))');
+    await t.tap(find.byTooltip('Close'));
+    await t.pumpAndSettle();
+    expect(find.text('More Space'), findsNothing);
     m.choose(null);
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 1));

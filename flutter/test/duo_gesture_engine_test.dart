@@ -5,6 +5,22 @@ import 'package:flutter_test/flutter_test.dart';
 
 class Log extends DuoGestureSink {
   final out = <String>[];
+
+  /// The computer takes real fingers.
+  bool real = false;
+  final frames = <Map<int, Offset>>[];
+  bool? glides;
+  @override
+  bool touchBegins(int fingers, Offset slide) => real;
+  @override
+  void touches(Map<int, Offset> at, Duration time, {bool glides = false}) {
+    frames.add(at);
+    if (at.isEmpty) this.glides = glides;
+  }
+
+  @override
+  void touchOff() => out.add('off');
+
   Offset moved = Offset.zero, scrolled = Offset.zero, velocity = Offset.zero;
   double zoom = 1, turned = 0;
   bool zoomed = false;
@@ -142,6 +158,82 @@ void go(String name, List<String> want, void Function(Rig) body,
 }
 
 void main() {
+  group('real fingers', () {
+    void real(String name, List<String> want, void Function(Rig) body,
+            void Function(Rig) check) =>
+        go(name, want, (r) {
+          r.log.real = true;
+          body(r);
+        }, direct: true, check: check);
+    real(
+        'a swipe goes as it is, from where it began',
+        [],
+        (r) => r
+          ..fingers(1)
+          ..slide([0], 0, -200)
+          ..lift(1), (r) {
+      expect(r.log.frames.first, {0: const Offset(100, 300)});
+      expect(
+          r.log.frames[r.log.frames.length - 2], {0: const Offset(100, 100)});
+      expect(r.log.frames.last, isEmpty);
+      expect(r.log.glides, true);
+    });
+    real(
+        'after a rest it does not glide',
+        [],
+        (r) => r
+          ..fingers(1)
+          ..slide([0], 0, -200)
+          ..wait(300)
+          ..lift(1),
+        (r) => expect(r.log.glides, false));
+    real('a pinch is two of them, and one can stay', [], (r) {
+      r
+        ..fingers(2)
+        ..slide([1], 80, 0)
+        ..up(0)
+        ..slide([1], 0, 50)
+        ..up(1);
+    }, (r) {
+      expect(r.log.frames.first.length, 2);
+      expect(r.log.frames.last, isEmpty);
+      expect(r.log.frames[r.log.frames.length - 2].keys, [1]);
+    });
+    real('three fingers are for us', ['off', 'swipe3 up'], (r) {
+      r
+        ..fingers(1)
+        ..slide([0], 0, -16, ms: 16)
+        ..down(1, 160, 290)
+        ..down(2, 220, 290)
+        ..slide([0, 1, 2], 0, -80)
+        ..lift(3);
+    }, (r) {});
+    real(
+        'a tap, a hold and a drag stay the mouse',
+        [
+          'moveTo',
+          'click',
+          'moveTo',
+          'press',
+          'moveTo',
+          'release',
+          'moveTo',
+          'right'
+        ],
+        (r) => r
+          ..fingers(1)
+          ..lift(1)
+          ..wait(500)
+          ..fingers(1)
+          ..wait(250)
+          ..slide([0], 50, 0)
+          ..lift(1)
+          ..wait(500)
+          ..fingers(1)
+          ..wait(900)
+          ..lift(1),
+        (r) => expect(r.log.frames, isEmpty));
+  });
   group('trackpad', () {
     go(
         'tap clicks',

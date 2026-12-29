@@ -159,6 +159,13 @@ class DuoStretch {
     _moving = _asked = false;
   }
 
+  /// Would [take] move the screen?
+  bool takes(Offset d, CanvasModel c, Resolution? points) {
+    if (points == null || !_there(points)) return false;
+    final was = Offset(c.x, c.y);
+    return (duoHeld(was + d, _picture(c), _room(c)) - was).distance > 0.01;
+  }
+
   /// The fingers went [d]. True: that was for the screen.
   bool take(Offset d, CanvasModel c, Resolution? points) {
     if (points == null || !_there(points)) return false;

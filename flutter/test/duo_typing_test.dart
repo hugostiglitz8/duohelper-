@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_hbb/duo/duo_hidden_field.dart';
 import 'package:flutter_hbb/duo/duo_keybar.dart';
+import 'package:flutter_hbb/duo/duo_keyboard.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -22,6 +23,7 @@ void main() {
     var now = const Duration(hours: 1);
     DuoAtEnd.clock = () => now;
     addTearDown(() => DuoAtEnd.clock = null);
+    DuoAtEnd.press = (_) {};
     void wait(int ms) => now += Duration(milliseconds: ms);
     final ones = '1' * 1024;
     // Held for [ms], iOS takes the whole run for one word every [step].
@@ -30,19 +32,43 @@ void main() {
       var t = ones;
       for (var i = 0; i < ms; i += step) {
         final next = typed(at(t, t.length), at('', 0));
-        expect(t.length - next.length, lessThanOrEqualTo(DuoAtEnd.ahead));
+        expect(t.length - next.length, lessThanOrEqualTo(DuoAtEnd.most));
         t = next;
         wait(step);
       }
       return 1024 - t.length;
     }
 
-    for (final step in [30, 50, 90]) {
-      // First about 15 a second, then at most 30.
-      expect(held(1000, step), inInclusiveRange(11, 18), reason: '$step');
-      expect(held(3000, step) - held(1000, step), inInclusiveRange(54, 63),
+    for (final step in [30, 50, 90, 160]) {
+      // First about 20 a second, then at most 30.
+      expect(held(700, step), inInclusiveRange(11, 18), reason: '$step');
+      expect(held(3000, step) - held(1000, step), inInclusiveRange(54, 66),
           reason: '$step');
     }
+    // And the helper's on top: none while it is slow, together 40 a second and
+    // then 60. When iOS stops asking, they stop.
+    var more = 0;
+    DuoAtEnd.press = (n) {
+      expect(n, inInclusiveRange(1, DuoAtEnd.mostMore));
+      more += n;
+    };
+    addTearDown(() => DuoAtEnd.press = duoDeleteMore);
+    int all(int ms, int step) {
+      more = 0;
+      final n = held(ms, step);
+      return n + more;
+    }
+
+    for (final step in [30, 50, 90, 160]) {
+      all(690, step);
+      expect(more, 0, reason: '$step');
+      expect(all(3500, step) - all(2000, step), inInclusiveRange(80, 100),
+          reason: '$step');
+      expect(all(1450, step) - all(750, step), inInclusiveRange(20, 38),
+          reason: '$step');
+    }
+    // However seldom iOS asks, not slower than single ones (10 a second).
+    expect(held(3000, 250), greaterThan(50));
     // What was typed goes as iOS says, with the ones before it if it wants.
     wait(5000);
     expect(typed(at('${ones}hello there', 1035), at('${ones}hello ', 1030)),
@@ -76,7 +102,7 @@ void main() {
         t = next;
         // Let go now: this much would still come. The first word goes whole.
         if (ms > 500) {
-          expect((macFree - now).inMilliseconds, lessThanOrEqualTo(90),
+          expect((macFree - now).inMilliseconds, lessThanOrEqualTo(150),
               reason: '$step, $ms');
         }
         now += Duration(milliseconds: step);
@@ -89,6 +115,29 @@ void main() {
     expect(
         typed(at('${ones}a swiped', 1032), at('${ones}a ', 1026)), '${ones}a ');
     expect(typed(at('${ones}teh', 1027), at('${ones}the', 1027)), '${ones}the');
+  });
+
+  testWidgets('held on past the first words typed here: ones from there',
+      (t) async {
+    var now = const Duration(hours: 3), over = 0;
+    DuoAtEnd.clock = () => now;
+    DuoAtEnd.press = (_) => fail('not while it is known text');
+    DuoKeyboardHooks.startOver = () => over++;
+    addTearDown(() {
+      DuoAtEnd.clock = null;
+      DuoAtEnd.press = duoDeleteMore;
+      DuoKeyboardHooks.startOver = null;
+    });
+    var text = '1' * 1024 + 'word ' * 20;
+    for (var i = 0; i < 12 && over == 0; i++) {
+      final to = text.trimRight().lastIndexOf(' ') + 1;
+      text = typed(at(text, text.length), at(text.substring(0, to), to));
+      await t.pump();
+      now += const Duration(milliseconds: 100);
+    }
+    expect(over, 1);
+    expect(
+        now - const Duration(hours: 3), greaterThanOrEqualTo(DuoAtEnd.slowFor));
   });
 
   test('a latched key goes off after one key, a held one when let go', () {

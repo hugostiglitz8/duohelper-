@@ -49,8 +49,12 @@
 //!                    {"cmd":"menu","path":[2]}     what is in the front app's menus, see menus.rs; "pid":1  in that app's
 //!                    {"cmd":"press","pid":1,"path":[2,5],"title":"Save"}  choose that one
 //!                    {"cmd":"input","k":"move","x":3,"y":-1}  the phone as a trackpad and keyboard, see remote.rs; "gesture" too
+//!                    {"cmd":"touch","t":1234,"at":[[1,310,900]]}  the fingers on the phone, as real ones; see touch.rs
 //!                    {"cmd":"mic","on":true}        the phone's microphone is the computer's input until "on":false;
 //!                                                   "pcm":"<base64>"  what it hears: 24 kHz, mono, 16 bit
+//!                    {"cmd":"pinned"}              what is in the taskbar; also told when that changes
+//!                    {"cmd":"toolbar","watch":true}  where is the front window's toolbar? Told when that changes, see toolbar.rs
+//!                    {"cmd":"toolbar"}             what is in it; with "id", "i" and "title": press that one
 //!                    {"cmd":"extras"}              the icons by the clock, with their menus
 //!                    {"cmd":"extra","app":"<id>","n":0}  click one; with "path" and "title": an item in its menu
 //!   helper -> phone  {"type":"hello","features":["apps","library","fill","dock","dock-while","focus","fit","unfolded"]}
@@ -79,6 +83,11 @@
 //!                    {"type":"extras","ok":true,"items":[{"app":"<id>","n":0,"name":"..","png":"..","w":24,"h":24,"menu":[..]}]}
 //!                                                   "menu" has "items" where one opens another
 //!                    {"type":"extra","app":"<id>","n":0,"ok":true}
+//!                    {"type":"pinned","apps":[{"id":..,"name":..}]}  from left to right, open ones by their id in "apps"
+//!                    {"type":"pinned-icon","id":"<id>","png":"<base64>"}  of one that isn't open
+//!                    {"type":"toolbar-at","n":12,"at":[..],"read":true,"skip":[[..]],"count":9}  no "at": there is none
+//!                    {"type":"toolbar","ok":true,"id":3,"items":[{"i":0,"t":"Back","k":"button","on":true,"at":[..]}]}
+//!                    {"type":"toolbar-press","ok":true}
 //!                    {"type":"locked","locked":true}  to a remote: the computer takes no keys now
 //!                    {"type":"move","ok":true,"w":2004,"h":2852}  the screen "x" and "y" are for
 //!                    {"type":"snap","to":"left"}    it goes there when let go
@@ -243,6 +252,11 @@ pub trait Host {
     fn notes(&mut self) -> String;
     fn apps(&mut self) -> Option<AppList>;
     fn icon(&mut self, id: &str) -> Option<Vec<u8>>;
+    /// What is in the taskbar, from left to right: the apps that are always there
+    /// and the open ones. Asked right after `apps`.
+    fn taskbar(&mut self) -> Option<Vec<App>> {
+        None
+    }
     fn activate(&mut self, id: &str);
     fn launcher(&mut self);
     /// Every app a person would start, in any order.
@@ -264,6 +278,8 @@ pub trait Host {
     fn fits_computers(&mut self) -> bool {
         true
     }
+    /// Who is connected, by name. Told twice a second.
+    fn devices(&mut self, _: Vec<String>) {}
     /// Told twice a second while a phone is there, and once when it has left.
     fn follow(&mut self, _: Posture) {}
     /// Every window, the one used last first. The rest down to `picture` is only
@@ -295,8 +311,12 @@ pub trait Host {
     fn typing(&mut self, _ask: Value, _answer: crate::typing::OnAnswer) {}
     /// One of the questions in menus.rs, in the same way.
     fn menus(&mut self, _ask: Value, _answer: crate::typing::OnAnswer) {}
+    /// One of the questions in toolbar.rs, in the same way.
+    fn toolbar(&mut self, _ask: Value, _answer: crate::typing::OnAnswer) {}
     /// The phone as a trackpad and keyboard.
     fn remote(&mut self, _act: crate::remote::Act) {}
+    /// The fingers on it, as real ones: see touch.rs.
+    fn touch(&mut self, _m: Value) {}
     /// The phone's microphone is the computer's input, or no longer.
     fn microphone(&mut self, _on: bool) {}
     /// What it hears: 24 kHz, mono, 16 bit.
@@ -333,12 +353,17 @@ struct Client {
     front: Value,
     frame: Value,
     icons: HashSet<String>,
+    taskbar: Option<Vec<App>>,
+    /// Wants to know where the toolbar is, and what it was told last.
+    toolbar: Option<Value>,
     device: Option<Device>,
     /// Only a trackpad and keys, see remote.rs: nothing is arranged for it.
     remote: bool,
     keys: Remote,
     /// The mouse buttons it holds down.
     holds: HashSet<u8>,
+    /// It has fingers on the screen.
+    touches: bool,
     locked: Option<bool>,
     monitor: bool,
     /// Another device took over: whatever it still says doesn't count.
@@ -369,6 +394,8 @@ struct Server<H> {
     icons: HashMap<String, Option<String>>,
     /// Ids of the last library we sent: the only ones a phone may open.
     library: HashSet<String>,
+    /// The same, from the taskbar.
+    pins: HashSet<String>,
     /// The app in front, and how many ticks it has been there.
     front: (String, u32),
     /// The connection whose phone the screen is fitted to.
@@ -418,6 +445,7 @@ fn run_on<H: Host>(
         clients: HashMap::new(),
         icons: HashMap::new(),
         library: HashSet::new(),
+        pins: HashSet::new(),
         front: Default::default(),
         fitted_for: None,
         restore_at: None,
@@ -520,10 +548,13 @@ impl<H: Host> Server<H> {
                     front: Value::Null,
                     frame: Value::Null,
                     icons: HashSet::new(),
+                    taskbar: None,
+                    toolbar: None,
                     device: Device::read(&hello["device"]),
                     remote: hello["remote"] == true,
                     keys: Remote::default(),
                     holds: HashSet::new(),
+                    touches: false,
                     locked: None,
                     monitor: hello["monitor"] == true,
                     taken: false,
@@ -536,15 +567,24 @@ impl<H: Host> Server<H> {
             }
             Event::Line(id, v) => self.command(id, &v),
             Event::Ready(id, v) => {
-                if let Some(c) = self.clients.get_mut(&id) {
-                    c.send(v);
+                let Some(c) = self.clients.get_mut(&id) else { return };
+                if v["type"] == "toolbar-at" {
+                    // It is asked for all the time.
+                    if c.toolbar.as_ref().is_none_or(|t| *t == v) {
+                        return;
+                    }
+                    c.toolbar = Some(v.clone());
                 }
+                c.send(v);
             }
             Event::Closed(id) => {
                 let gone = self.clients.remove(&id);
                 // Nothing it pressed may stay so.
                 for b in gone.iter().flat_map(|c| &c.holds) {
                     self.host.remote(Act::Button(*b, false));
+                }
+                if gone.as_ref().is_some_and(|c| c.touches) {
+                    self.host.touch(json!({"off": true}));
                 }
                 if let Some(d) = gone.filter(|c| !c.taken).and_then(|c| c.device) {
                     let more = |c: &Client| !c.taken && c.device.as_ref().is_some_and(|o| o.id == d.id);
@@ -662,6 +702,19 @@ impl<H: Host> Server<H> {
         }
     }
 
+    fn look_at_toolbar(&mut self) {
+        let want: Vec<u64> = self.clients.iter().filter(|(_, c)| !c.taken && c.toolbar.is_some()).map(|c| *c.0).collect();
+        if want.is_empty() {
+            return;
+        }
+        let tx = self.events.clone();
+        self.host.toolbar(json!({"cmd": "look"}), Box::new(move |m| {
+            for id in want.iter().filter(|_| !m.is_null()) {
+                let _ = tx.send(Event::Ready(*id, m.clone()));
+            }
+        }));
+    }
+
     fn command(&mut self, id: u64, v: &Value) {
         let Some(c) = self.clients.get_mut(&id).filter(|c| !c.taken) else { return };
         let monitor = c.monitor;
@@ -682,6 +735,13 @@ impl<H: Host> Server<H> {
                 }
                 return;
             }
+            Some("touch") => {
+                if let Some(at) = v["at"].as_array() {
+                    c.touches = !at.is_empty();
+                }
+                c.touches &= v["off"] != true;
+                return self.host.touch(v.clone());
+            }
             Some("mic") => {
                 match v["on"].as_bool() {
                     Some(true) if self.mic != Some(id) => {
@@ -698,6 +758,15 @@ impl<H: Host> Server<H> {
                     self.host.hear(&pcm);
                 }
                 return;
+            }
+            Some("pinned") => {
+                c.taskbar = None; // all of it again
+                return self.tick();
+            }
+            Some("toolbar") if v["closed"].is_string() => return,
+            Some("toolbar") if v["watch"].is_boolean() => {
+                c.toolbar = (v["watch"] == true).then_some(Value::Null);
+                return self.look_at_toolbar();
             }
             Some("monitor") => {
                 c.monitor = v["on"] == true;
@@ -736,7 +805,7 @@ impl<H: Host> Server<H> {
             }
             Some("open") => {
                 let want = v["id"].as_str().unwrap_or_default();
-                if self.library.contains(want) {
+                if self.library.contains(want) || self.pins.contains(want) {
                     self.host.open(want);
                 }
                 None
@@ -883,6 +952,13 @@ impl<H: Host> Server<H> {
                 }));
                 None
             }
+            Some("toolbar") => {
+                let tx = self.events.clone();
+                self.host.toolbar(v.clone(), Box::new(move |m| {
+                    let _ = tx.send(Event::Ready(id, m));
+                }));
+                None
+            }
             Some("focus") => Some(json!({"type": "focus", "state": self.focus_after_tap().as_str()})),
             Some("fit") if monitor && !self.host.fits_computers() => {
                 Some(json!({"type": "fit", "ok": false, "error": "this computer keeps its own size"}))
@@ -978,6 +1054,11 @@ impl<H: Host> Server<H> {
             self.host.microphone(false);
         }
         self.follow();
+        let here = self.clients.values().filter(|c| !c.taken);
+        let mut here: Vec<_> = here.map(|c| c.device.as_ref().map_or("A device".into(), |d| d.name.clone())).collect();
+        here.sort();
+        here.dedup();
+        self.host.devices(here);
         if self.clients.is_empty() {
             return;
         }
@@ -986,8 +1067,9 @@ impl<H: Host> Server<H> {
             self.host.typing(json!({"cmd": "watch"}), Box::new(|_| {}));
         }
         let locked = self.clients.values().any(|c| c.remote) && self.host.locked();
-        let computers = features.contains(&"fit") && self.host.fits_computers();
+        let computers = features.contains(&"fit") && self.clients.values().any(|c| c.monitor) && self.host.fits_computers();
         let apps = if features.contains(&"apps") { self.host.apps() } else { None };
+        let taskbar = if features.contains(&"pinned") { self.host.taskbar() } else { None };
         let front = apps.as_ref().map(|a| a.front.clone()).unwrap_or_default();
         if front == self.front.0 {
             self.front.1 += 1;
@@ -996,18 +1078,21 @@ impl<H: Host> Server<H> {
         }
         let front = features.contains(&"front-windows").then(|| self.host.front()).flatten().map(|f| {
             let mut all = self.host.windows();
+            // The desktop shows: the phone's dock stays.
+            let bare = f.n == 0 && all.iter().all(|w| w.minimized);
             all.retain(|w| w.app == f.app && !w.minimized);
             all.sort_by_key(|w| w.n); // the same order each time, to go around in
             let list: Vec<_> = all.iter().map(|w| json!({"n": w.n, "title": w.title})).collect();
             let n = if all.iter().any(|w| w.n == f.n) { f.n } else { 0 };
             // What a full one can do; one that is free has its frame for that.
             let can = if f.free || n == 0 || !features.contains(&"move") { vec![] } else { vec!["close", "min", "full", "resize"] };
-            json!({"type": "front-windows", "app": f.app, "front": n, "free": f.free, "bare": false, "windows": list, "can": can})
+            json!({"type": "front-windows", "app": f.app, "front": n, "free": f.free, "bare": bare, "windows": list, "can": can})
         });
         // More than once, because an app that is still starting misses the first.
         if [0, 2, 6, 12, 20].contains(&self.front.1) {
             self.host.wake_front();
         }
+        self.look_at_toolbar();
         for c in self.clients.values_mut().filter(|c| !c.taken) {
             let mut features = features.clone();
             if c.monitor && !computers {
@@ -1024,6 +1109,22 @@ impl<H: Host> Server<H> {
             // After the apps, which say what it is called.
             let front = front.as_ref().filter(|f| c.is_phone() && **f != c.front).cloned();
             let Some(list) = &apps else { continue };
+            // Only for a phone, and before the apps, so that both come together.
+            if let Some(line) = taskbar.as_ref().filter(|l| c.is_phone() && c.taskbar.as_ref() != Some(*l)) {
+                c.send(json!({"type": "pinned", "apps": as_json(line)}));
+                for a in line {
+                    self.pins.insert(a.id.clone());
+                    if list.apps.iter().any(|o| o.id == a.id) || !c.icons.insert(a.id.clone()) {
+                        continue;
+                    }
+                    let host = &mut self.host;
+                    let png = self.icons.entry(a.id.clone()).or_insert_with(|| host.icon(&a.id).map(|p| BASE64.encode(p)));
+                    if let Some(png) = png {
+                        c.send(json!({"type": "pinned-icon", "id": a.id, "png": png}));
+                    }
+                }
+                c.taskbar = Some(line.clone());
+            }
             if c.apps.as_ref() == Some(list) {
                 if let Some(f) = front {
                     c.send(f.clone());

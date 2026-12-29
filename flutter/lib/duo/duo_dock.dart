@@ -11,6 +11,8 @@
 // the end. It comes up showing its right end. The arrow in the round end brings
 // out what is right of the line in the Mac's Dock: folders and the Trash.
 //
+// With Windows it is another one, like the taskbar: duo_taskbar.dart.
+//
 // On the computer's desktop (all windows hidden, or an app without any) it comes
 // up by itself and stays, with the desktop still there to touch.
 //
@@ -43,6 +45,8 @@ import 'package:flutter_hbb/duo/duo_preview.dart' show duoUiPreview;
 import 'package:flutter_hbb/duo/duo_pointer_away.dart';
 import 'package:flutter_hbb/duo/duo_rail.dart';
 import 'package:flutter_hbb/duo/duo_rail_hide.dart';
+import 'package:flutter_hbb/duo/duo_taskbar.dart';
+import 'package:flutter_hbb/duo/duo_touches.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/duo/duo_window.dart'
@@ -65,16 +69,16 @@ const double kDuoDockReach = 36;
 const double kDuoHomeCorner = 78;
 
 /// A bit smaller on the closed phone, so more fit.
-double get _icon => duoPhoneOpen ? 46 : 42;
-double get _cell => duoPhoneOpen ? 58 : 51;
+double get duoDockIcon => duoPhoneOpen ? 46 : 42;
+double get duoDockCell => duoPhoneOpen ? 58 : 51;
 const double kDuoDockHeight = 70;
 
 /// Clear of the edge that belongs to iOS.
 const double kDuoDockMargin = 22;
-const double _kTravel = kDuoDockHeight + kDuoDockMargin;
+const double kDuoDockTravel = kDuoDockHeight + kDuoDockMargin;
 
 /// How far up a swipe has to go for the cards, on a screen [height] tall.
-double duoDockCardsAt(double height) => max(_kTravel + 70, height * 0.36);
+double duoDockCardsAt(double height) => max(kDuoDockTravel + 70, height * 0.36);
 
 enum DuoPull { waiting, pull, leave }
 
@@ -238,6 +242,9 @@ class DuoPhoneDock extends ChangeNotifier implements DuoEdgePull {
             duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
       });
 
+  /// Windows: a window goes into this app's icon, which shows it.
+  final into = ValueNotifier<String?>(null);
+
   /// The tap beside it that closed it last. If that was on the dock button, the
   /// next one there makes it a double tap (duoDockButton).
   (DateTime, Offset)? closedBy;
@@ -366,6 +373,7 @@ class DuoPhoneDock extends ChangeNotifier implements DuoEdgePull {
     if (!_open && position.value == 0) return;
     _open = false;
     _pastCards = false;
+    into.value = null;
     position.animateTo(0, curve: Curves.easeOutCubic);
     notifyListeners();
   }
@@ -401,9 +409,15 @@ class DuoPhoneDock extends ChangeNotifier implements DuoEdgePull {
     final at = Duration(milliseconds: DateTime.now().millisecondsSinceEpoch);
     p += duoIslandNow.topLeft; // as iOS would say it
     final tap = [
-      PointerDownEvent(viewId: view, pointer: id, position: p, timeStamp: at),
+      PointerDownEvent(
+          viewId: view,
+          device: kDuoNoFinger,
+          pointer: id,
+          position: p,
+          timeStamp: at),
       PointerUpEvent(
           viewId: view,
+          device: kDuoNoFinger,
           pointer: id,
           position: p,
           timeStamp: at + const Duration(milliseconds: 40)),
@@ -467,7 +481,7 @@ class DuoPhoneDock extends ChangeNotifier implements DuoEdgePull {
         _putKeysAway();
         _appear();
       }
-      position.value = f.along / _kTravel;
+      position.value = f.along / kDuoDockTravel;
       final past = f.along >= duoDockCardsAt(_screenHeight);
       if (past != _pastCards) {
         _pastCards = past;
@@ -803,8 +817,8 @@ class _DuoDockHostState extends State<DuoDockHost> with WidgetsBindingObserver {
               dragStartBehavior: DragStartBehavior.down,
               onVerticalDragStart: (d) {
                 _swiped = 0;
-                _low =
-                    d.globalPosition.dy > mq.size.height - cut - _kTravel - 24;
+                _low = d.globalPosition.dy >
+                    mq.size.height - cut - kDuoDockTravel - 24;
                 if (!_low) dock.dismiss();
               },
               onVerticalDragUpdate: (d) => _swiped += d.delta.dy,
@@ -818,14 +832,19 @@ class _DuoDockHostState extends State<DuoDockHost> with WidgetsBindingObserver {
         key: const ValueKey('dock'), // stays the same one as it opens and hides
         left: 10,
         right: 10 + duoRailBandWidth(mq),
-        bottom: cut + (cut > 0 ? 8 : kDuoDockMargin) - (1 - p) * (_kTravel + 6),
+        bottom: cut +
+            (cut > 0 ? 8 : kDuoDockMargin) -
+            (1 - p) * (kDuoDockTravel + 6),
         height: kDuoDockHeight,
         child: AnimatedOpacity(
           duration: const Duration(milliseconds: 120),
           opacity: dock.pastCards ? 0.45 : 1,
           child: Center(
               child: KeyedSubtree(
-                  key: dock.barKey, child: DuoDockBar(ffi: widget.ffi))),
+                  key: dock.barKey,
+                  child: DuoAppsLink.instance.onWindows
+                      ? DuoTaskbar(ffi: widget.ffi)
+                      : DuoDockBar(ffi: widget.ffi))),
         ),
       ),
       // The pointer is under it: once more on top.
@@ -870,7 +889,8 @@ class _DuoDockBarState extends State<DuoDockBar> {
   /// Pulled down, the dock goes along with the finger.
   void _drag(DragUpdateDetails d) {
     _dragged += d.delta.dy;
-    if (dock.isOpen) dock.position.value = 1 - max(0, _dragged) / _kTravel;
+    if (dock.isOpen)
+      dock.position.value = 1 - max(0, _dragged) / kDuoDockTravel;
   }
 
   void _dragEnd(double v) {
@@ -885,7 +905,7 @@ class _DuoDockBarState extends State<DuoDockBar> {
   }
 
   final _row = DuoDockRow();
-  double _wide = _cell;
+  double _wide = duoDockCell;
 
   @override
   Widget build(BuildContext context) => Listener(
@@ -893,12 +913,12 @@ class _DuoDockBarState extends State<DuoDockBar> {
       child: LayoutBuilder(builder: (context, c) {
         // Beside the apps: a line, All apps and the round end.
         final others = _othersWidth(c.maxWidth);
-        final view = c.maxWidth - 13 - _cell - _end - others;
+        final view = c.maxWidth - 13 - duoDockCell - _end - others;
         final n = dock.items.length;
         final tiles =
             DuoMinimized.instance.windows.map(DuoMinimizedTile.widthOf);
         final rest = tiles.fold(tiles.isEmpty ? 0.0 : 13.0, (a, w) => a + w);
-        _wide = DuoDockRow.cellFor(_cell, view, n, rest);
+        _wide = DuoDockRow.cellFor(duoDockCell, view, n, rest);
         // From the right, as it scrolls.
         _row
           ..view = view
@@ -944,7 +964,8 @@ class _DuoDockBarState extends State<DuoDockBar> {
   bool _out = false;
   double _othersWidth(double all) => !_out
       ? 0
-      : min(dock.others.length * _cell + 13, max(_cell, all - 4.7 * _cell));
+      : min(dock.others.length * duoDockCell + 13,
+          max(duoDockCell, all - 4.7 * duoDockCell));
 
   Widget _bar(BuildContext context, List<Widget> apps, double others) {
     return GestureDetector(
@@ -992,7 +1013,7 @@ class _DuoDockBarState extends State<DuoDockBar> {
                   if (!duoOpenLibrary(context)) link.openLauncher();
                 },
                 child: SizedBox(
-                    width: _cell,
+                    width: duoDockCell,
                     height: kDuoDockHeight,
                     child: const Center(child: DuoLauncherIcon(size: 27))),
               ),
@@ -1027,7 +1048,9 @@ class _DuoDockBarState extends State<DuoDockBar> {
     );
   }
 
-  /// In the curve at the right end, only as strong as the lines.
+  /// In the curve at the right end, only as strong as the lines. To the right
+  /// while they are in, to the left when they are out (the owner, 2026-12-28; it was
+  /// the other way round).
   Widget _arrow() => Semantics(
         label: _out ? 'Hide folders and Trash' : 'Folders and Trash',
         button: true,
@@ -1045,7 +1068,7 @@ class _DuoDockBarState extends State<DuoDockBar> {
               child: AnimatedRotation(
                 turns: _out ? 0.5 : 0,
                 duration: const Duration(milliseconds: 220),
-                child: Icon(Icons.chevron_left,
+                child: Icon(Icons.chevron_right,
                     size: 24, color: kDuoGlassInk.withOpacity(0.55)),
               ),
             ),
@@ -1067,7 +1090,7 @@ class _DuoDockBarState extends State<DuoDockBar> {
             dock.hide();
           },
           child: SizedBox(
-            width: _cell,
+            width: duoDockCell,
             height: kDuoDockHeight,
             child: Center(
               child: AnimatedScale(
@@ -1075,10 +1098,10 @@ class _DuoDockBarState extends State<DuoDockBar> {
                 alignment: Alignment.bottomCenter,
                 duration: const Duration(milliseconds: 110),
                 child: o.png == null
-                    ? Icon(Icons.folder, size: _icon, color: kDuoGlassInk)
+                    ? Icon(Icons.folder, size: duoDockIcon, color: kDuoGlassInk)
                     : Image.memory(o.png!,
-                        width: _icon * 1.1,
-                        height: _icon * 1.1,
+                        width: duoDockIcon * 1.1,
+                        height: duoDockIcon * 1.1,
                         gaplessPlayback: true,
                         filterQuality: FilterQuality.medium),
               ),
@@ -1133,7 +1156,7 @@ class _DuoDockBarState extends State<DuoDockBar> {
                 scale: _pressed == id ? 1.16 : 1,
                 alignment: Alignment.bottomCenter,
                 duration: const Duration(milliseconds: 110),
-                child: DuoAppIcon(id: id, name: name, size: _icon),
+                child: DuoAppIcon(id: id, name: name, size: duoDockIcon),
               ),
               if (running != null && DuoWindows.instance.of(running).length > 1)
                 Positioned(
@@ -1197,6 +1220,13 @@ Future<void> duoAppBubble(BuildContext context, DuoApp app, Rect at,
   final add = DuoWindows.instance.canOpenNew &&
       (!short || DuoWindows.instance.frontNew);
   final quits = duoCanQuit(app.id);
+  // Windows has no word for all of an app: it is over with its last window.
+  final all = DuoWindows.instance.of(app).length;
+  final quitName = !link.onWindows
+      ? 'Quit ${app.name}'
+      : all > 1
+          ? 'Close all $all windows'
+          : 'Close window';
   final hides = link.canHide;
   if (windows.isEmpty && !add && !hides && !quits) return;
   const line = Divider(height: 1, thickness: 0.6, color: Colors.white24);
@@ -1277,8 +1307,7 @@ Future<void> duoAppBubble(BuildContext context, DuoApp app, Rect at,
                   row(ctx, Icons.visibility_off_outlined, 'Hide ${app.name}',
                       () => link.hide(app)),
                 if (hides && quits) line,
-                if (quits)
-                  row(ctx, Icons.close, 'Quit ${app.name}', quit, red: true),
+                if (quits) row(ctx, Icons.close, quitName, quit, red: true),
               ],
             ),
           ),

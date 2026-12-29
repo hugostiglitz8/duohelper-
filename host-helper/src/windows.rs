@@ -18,6 +18,14 @@ mod fields;
 mod menus;
 #[path = "windows/remote.rs"]
 mod remote;
+#[path = "windows/taskbar.rs"]
+mod taskbar;
+#[path = "windows/toolbar.rs"]
+mod toolbar;
+#[path = "windows/touch.rs"]
+mod touch;
+#[path = "windows/tray.rs"]
+mod tray;
 
 use crate::desk::Desk;
 use crate::remote::Act;
@@ -26,6 +34,7 @@ use crate::typing::OnAnswer;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::os::windows::io::IntoRawHandle;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -105,6 +114,9 @@ pub fn new() -> Windows {
         photographer: photographer(),
         outline: None,
         pad: remote::Pad::default(),
+        taskbar: taskbar::Taskbar::default(),
+        toolbars: crate::toolbar::reader(toolbar::WindowsToolbars::start),
+        touches: touch::start(),
     }
 }
 
@@ -161,6 +173,10 @@ pub struct Windows {
     /// Our window that shows where another one goes, once there was one.
     outline: Option<Option<i64>>,
     pad: remote::Pad,
+    taskbar: taskbar::Taskbar,
+    toolbars: Sender<(Value, OnAnswer)>,
+    /// None: no real touches here.
+    touches: Option<Sender<Value>>,
 }
 
 impl Windows {
@@ -260,23 +276,61 @@ impl Windows {
         if homes.is_empty() {
             return;
         }
+        // Minimized meanwhile, or then: that stays.
+        let homes: Vec<(i64, WINDOWPLACEMENT)> = homes
+            .into_iter()
+            .filter(|(h, _)| !unsafe { IsIconic(*h) }.as_bool() || away.contains(h))
+            .map(|(h, p)| (number(h), p))
+            .collect();
         // Twice: a window that is still getting used to the other scaling ends up
         // a few pixels off.
         for _ in 0..2 {
-            for (h, mut p) in homes.iter().copied() {
-                unsafe {
-                    // Minimized meanwhile, or then: that stays.
-                    if !IsWindow(Some(h)).as_bool() || IsIconic(h).as_bool() && !away.contains(&h) {
-                        continue;
-                    }
-                    p.flags |= WPF_ASYNCWINDOWPLACEMENT; // the app may be stuck
-                    if p.showCmd != SW_SHOWMAXIMIZED.0 as u32 {
-                        p.showCmd = SW_SHOWNOACTIVATE.0 as u32;
-                    }
-                    let _ = SetWindowPlacement(h, &p);
+            homes.iter().for_each(|&(n, p)| put_back(n, p));
+            std::thread::sleep(Duration::from_millis(700));
+        }
+        // Seconds later Windows sometimes moves them all once more, to where it
+        // thinks they were on this screen. Until somebody uses the computer again
+        // they go back.
+        let (mine, from, input) = (HOMING.fetch_add(1, Ordering::SeqCst) + 1, Instant::now(), last_input());
+        std::thread::spawn(move || {
+            while from.elapsed() < Duration::from_secs(12) {
+                std::thread::sleep(Duration::from_millis(400));
+                if HOMING.load(Ordering::SeqCst) != mine || last_input() != input {
+                    return;
+                }
+                let moved: Vec<_> = homes.iter().filter(|(n, p)| strayed(*n, p)).collect();
+                if !moved.is_empty() {
+                    eprintln!("duohelper: Windows moved {} windows after {:?}, they go back", moved.len(), from.elapsed());
+                    moved.into_iter().for_each(|&(n, p)| put_back(n, p));
                 }
             }
-            std::thread::sleep(Duration::from_millis(700));
+        });
+    }
+}
+
+/// Goes up when the windows' old places don't count any more.
+static HOMING: AtomicU32 = AtomicU32::new(0);
+
+fn last_input() -> u32 {
+    let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, ..Default::default() };
+    let _ = unsafe { GetLastInputInfo(&mut i) };
+    i.dwTime
+}
+
+fn strayed(n: i64, p: &WINDOWPLACEMENT) -> bool {
+    let mut now = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    let open = unsafe { !IsIconic(window(n)).as_bool() && GetWindowPlacement(window(n), &mut now).is_ok() };
+    open && now.rcNormalPosition != p.rcNormalPosition
+}
+
+fn put_back(n: i64, mut p: WINDOWPLACEMENT) {
+    p.flags |= WPF_ASYNCWINDOWPLACEMENT; // the app may be stuck
+    if p.showCmd != SW_SHOWMAXIMIZED.0 as u32 {
+        p.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+    }
+    unsafe {
+        if IsWindow(Some(window(n))).as_bool() {
+            let _ = SetWindowPlacement(window(n), &p);
         }
     }
 }
@@ -286,10 +340,13 @@ impl Host for Windows {
         let mut f = vec!["apps", "library", "fill", "unfolded", "quit", "windows", "front-windows", "minimize", "desktop", "desktop-shot",
             "frame", "move", "move-full", "resize", "split", "split-apps", "snap-front", "remote"];
         if taskbar().is_some() {
-            f.extend(["dock", "dock-while"]);
+            f.extend(["dock", "dock-while", "pinned"]);
+        }
+        if self.touches.is_some() {
+            f.push("touch");
         }
         if self.uia.is_some() {
-            f.extend(["focus", "enter", "escape", "caret", "arrows", "text", "context", "menus"]);
+            f.extend(["focus", "enter", "escape", "caret", "arrows", "text", "context", "menus", "toolbar"]);
         }
         if screens::phone_screen().is_ok() {
             f.push("fit");
@@ -321,6 +378,17 @@ impl Host for Windows {
         let front = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) };
         list.front = app_id(front).unwrap_or_default();
         Some(list)
+    }
+
+    fn taskbar(&mut self) -> Option<Vec<App>> {
+        let open = self.windows.iter().map(|(id, h)| {
+            (App { id: id.clone(), name: self.names.get(id).cloned().unwrap_or_default() }, *h)
+        });
+        let line = self.taskbar.read(open.collect())?;
+        for p in self.taskbar.pins.iter().filter(|p| !p.program.is_empty() && p.args.is_empty()) {
+            self.programs.insert(p.id.clone(), p.program.clone());
+        }
+        Some(line)
     }
 
     fn icon(&mut self, id: &str) -> Option<Vec<u8>> {
@@ -431,6 +499,7 @@ impl Host for Windows {
     }
 
     fn fit(&mut self, w: u32, h: u32) -> Result<(u32, u32), String> {
+        HOMING.fetch_add(1, Ordering::SeqCst);
         if !screens::fitted() && self.homes.is_empty() {
             for h in alt_tab_windows() {
                 let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
@@ -453,7 +522,11 @@ impl Host for Windows {
     /// Not if the monitor is another program's: DuoDesk for Mac asks for its own
     /// size as soon as it can, and the monitor would lose the one it was given.
     fn fits_computers(&mut self) -> bool {
-        screens::ours()
+        screens::ours() || screens::virtual_ones_rest()
+    }
+
+    fn devices(&mut self, names: Vec<String>) {
+        tray::devices(names);
     }
 
     fn follow(&mut self, p: Posture) {
@@ -574,6 +647,16 @@ impl Host for Windows {
 
     fn menus(&mut self, ask: Value, answer: OnAnswer) {
         let _ = self.menus.send((ask, answer));
+    }
+
+    fn toolbar(&mut self, ask: Value, answer: OnAnswer) {
+        let _ = self.toolbars.send((ask, answer));
+    }
+
+    fn touch(&mut self, m: Value) {
+        if let Some(t) = &self.touches {
+            let _ = t.send(m);
+        }
     }
 
     fn remote(&mut self, act: Act) {
@@ -1076,6 +1159,8 @@ mod screens {
         /// The scaling this monitor had, in Windows' steps.
         scale: Option<i32>,
         before: Layout,
+        /// Was one of the virtual monitors on?
+        virtual_on: bool,
     }
     static FITTED: Mutex<Option<Fitted>> = Mutex::new(None);
 
@@ -1115,12 +1200,31 @@ mod screens {
         std::env::current_exe().is_ok_and(|e| e.with_file_name("our-monitor").exists())
     }
 
+    /// None of the virtual monitors is on, or was before the visit that is going
+    /// on: then no other program needs one, and a computer may borrow it too.
+    pub fn virtual_ones_rest() -> bool {
+        if let Some(f) = FITTED.lock().unwrap().as_ref() {
+            return !f.virtual_on;
+        }
+        query(QDC_ONLY_ACTIVE_PATHS).is_ok_and(|(on, _)| !on.iter().any(is_virtual))
+    }
+
     /// The desktop as it was, to compare and to go back to.
     struct Layout {
         paths: Vec<Path>,
         modes: Vec<Mode>,
         /// For each path.
         screens: Vec<Screen>,
+        /// All that are plugged in, on or off.
+        there: Vec<String>,
+    }
+
+    fn plugged_in() -> Result<Vec<String>, String> {
+        let all = query(QDC_ALL_PATHS)?.0;
+        let mut v: Vec<String> = all.iter().filter(|p| p.targetInfo.targetAvailable.as_bool()).map(|p| device(p).0).collect();
+        v.sort();
+        v.dedup();
+        Ok(v)
     }
 
     #[derive(Clone, Debug, PartialEq)]
@@ -1150,7 +1254,7 @@ mod screens {
                     }
                 })
                 .collect();
-            Ok(Layout { paths, modes, screens })
+            Ok(Layout { paths, modes, screens, there: plugged_in()? })
         }
 
         /// The same monitors in the same places, whatever their scaling.
@@ -1167,7 +1271,11 @@ mod screens {
         /// know, such as a refresh rate that was never saved.
         fn bring_back(&self) -> Result<(), String> {
             let now = Layout::now()?;
-            if !self.same_places(&now) {
+            if now.there != self.there {
+                // Ours would switch the new one off. Windows has a layout for each
+                // set of monitors.
+                eprintln!("duohelper: a monitor came or went meanwhile, so Windows' own layout stays");
+            } else if !self.same_places(&now) {
                 eprintln!("duohelper: Windows' layout {:?} isn't the one from before {:?}", now.screens, self.screens);
                 // A driver that restarted has new numbers.
                 let all = query(QDC_ALL_PATHS)?.0;
@@ -1314,7 +1422,8 @@ mod screens {
             let device = device(&phone_screen()?).0;
             let before = Layout::now()?;
             eprintln!("duohelper: the phone gets {device}; before: {:?}", before.screens);
-            let f = Fitted { device, scale: None, before };
+            let virtual_on = before.paths.iter().any(is_virtual);
+            let f = Fitted { device, scale: None, before, virtual_on };
             write_note(&f);
             *FITTED.lock().unwrap() = Some(f);
         }

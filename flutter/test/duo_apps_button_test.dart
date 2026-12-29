@@ -56,6 +56,13 @@ void main() {
     expect(c.picked, DuoAppsColumn.library);
   });
 
+  test('the App Library scrolls along with the apps', () {
+    final c = open(30);
+    final between = c.libraryAt.dy - c.rect(0).center.dy;
+    c.column.scroll = 200;
+    expect(c.libraryAt.dy - c.rect(0).center.dy, between);
+  });
+
   test('one that quit is gone from it', () {
     final c = open(3)..only(const [DuoApp('0', 'App 0'), DuoApp('2', 'App 2')]);
     expect([for (final a in c.apps) a.id], ['0', '2']);

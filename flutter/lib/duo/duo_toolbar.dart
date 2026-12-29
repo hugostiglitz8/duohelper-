@@ -126,8 +126,13 @@ Rect duoToolbarPlace(Rect area, Rect picture, Size screen, [double cut = 0]) {
 /// How much of a toolbar at [area] is left empty by its window's own [lights],
 /// once those are not shown, from the left. [row]: there is nothing else below
 /// them, so it can be left out. All in the same measure.
-({double wide, bool row}) duoToolbarGap(Rect area, Rect lights) => (
-      wide: (lights.right - area.left).clamp(0.0, area.width / 2).toDouble(),
+/// [first]: where the first thing after them begins, if that is known.
+({double wide, bool row}) duoToolbarGap(Rect area, Rect lights,
+        [double? first]) =>
+    (
+      wide: (max(lights.right, first ?? 0) - area.left)
+          .clamp(0.0, area.width / 2)
+          .toDouble(),
       // Safari's tabs go on below them.
       row: area.bottom - lights.center.dy < (lights.center.dy - area.top) * 1.5,
     );
@@ -204,6 +209,10 @@ class DuoToolbar extends ChangeNotifier implements DuoEdgePull {
   Rect? area; // in parts of the computer's screen
   bool _readable = false;
   Object? _window; // whose it is
+
+  /// Where the first thing in it begins. Null: the app or an older helper doesn't
+  /// say. Finder's is empty over the whole sidebar (the owner, build 126).
+  double? _first;
 
   /// How many buttons are in it. Null: the app or an older helper doesn't say.
   int? count;
@@ -282,7 +291,7 @@ class DuoToolbar extends ChangeNotifier implements DuoEdgePull {
     if (l == null && active) return _lastGap;
     return _lastGap = l == null || !a.overlaps(l)
         ? (wide: 0, row: true)
-        : duoToolbarGap(a, l);
+        : duoToolbarGap(a, l, _first);
   }
 
   ({double wide, bool row}) _lastGap = (wide: 0, row: true);
@@ -421,10 +430,11 @@ class DuoToolbar extends ChangeNotifier implements DuoEdgePull {
   bool handle(Map<String, dynamic> m) {
     switch (m['type']) {
       case 'toolbar-at':
-        final was = area;
+        final was = area, wasFirst = _first;
         area = on ? _rect(m['at']) : null;
         _readable = m['read'] == true;
         count = m['count'] as int?;
+        _first = (m['first'] as num?)?.toDouble();
         final n = m['n'];
         if (active) {
           final other = area != null && n != _window;
@@ -432,6 +442,7 @@ class DuoToolbar extends ChangeNotifier implements DuoEdgePull {
             // A menu or a popover can be in the way for a moment.
             _later = m;
             area = was;
+            _first = wasFirst;
             _gone ??= Timer(
                 _justUsed
                     ? const Duration(seconds: 4)
@@ -478,6 +489,7 @@ class DuoToolbar extends ChangeNotifier implements DuoEdgePull {
     close();
     area = null;
     count = null;
+    _first = null;
     _readable = false;
     notifyListeners();
   }
@@ -659,8 +671,11 @@ class DuoToolbarZoomed extends StatefulWidget {
       required this.onTap});
 
   /// A button of 20 points becomes one of 44, but the bar no higher than 150.
-  static double zoomFor(Size size) =>
-      size.height <= 0 ? 1 : max(1.0, min(2.2, 150 / size.height));
+  /// Windows' are higher, with up to three rows: always half as big again.
+  static double zoomFor(Size size) => size.height <= 0
+      ? 1
+      : max(DuoAppsLink.instance.onWindows ? 1.5 : 1.0,
+          min(2.2, 150 / size.height));
 
   @override
   State<DuoToolbarZoomed> createState() => _DuoToolbarZoomedState();

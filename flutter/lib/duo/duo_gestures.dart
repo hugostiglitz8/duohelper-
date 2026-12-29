@@ -10,6 +10,9 @@
 // On the phone's trackpads (laptop mode, the keypad) DuoDisplay makes a Mac
 // trackpad's own gestures of them (feature "gesture"): pinch, turn, smart zoom,
 // scrolling that Safari goes back a page with.
+// "Real Touches" (the owner's yes on 2026-12-28, off at first): in touch mode a
+// Windows computer gets the fingers of a swipe or pinch themselves (feature
+// "touch" of DuoHelper), so it scrolls, glides and zooms as a tablet does.
 
 import 'dart:async';
 import 'dart:convert';
@@ -68,6 +71,7 @@ class DuoGestureSettings {
   static bool holdRightClick = _get('hold-right') != 'N';
   static bool natural = _get('natural') != 'N';
   static bool pinchPicture = _get('pinch-picture') == 'Y';
+  static bool realTouches = _get('real-touches') == 'Y';
 
   /// Our own menu for a right click also where a finger moves the pointer.
   /// Else the Mac's comes up there (the owner).
@@ -105,6 +109,7 @@ class DuoGestureSettings {
     _set('natural', natural ? '' : 'N');
     _set('menu-mouse', menuWithMouse ? 'Y' : '');
     _set('pinch-picture', pinchPicture ? 'Y' : '');
+    _set('real-touches', realTouches ? 'Y' : '');
     _set('tracking', tracking.toStringAsFixed(2));
     _set('scrolling', scrolling.toStringAsFixed(2));
   }
@@ -401,6 +406,7 @@ class _RemoteSink extends DuoGestureSink {
   void _do(FutureOr<void> Function() job) {
     // A later move must not be merged into one queued before this job.
     _moveQueued = false;
+    _fingers = null;
     _line = _line.then((_) => job()).catchError((e) {
       debugPrint('Duo gesture: $e');
     });
@@ -625,6 +631,12 @@ class _RemoteSink extends DuoGestureSink {
 
   @override
   void touched() {
+    final lifted = _glides;
+    _glides = null;
+    if (lifted != null &&
+        _clock.elapsed - lifted < const Duration(seconds: 4)) {
+      _do(() => DuoLibrary.instance.send?.call({'cmd': 'touch', 'stop': true}));
+    }
     if (_gliding) {
       _gliding = false;
       _tell({'k': 'scroll', 'glide': true, 'done': true});
@@ -711,6 +723,64 @@ class _RemoteSink extends DuoGestureSink {
       if (speed.distance < 15) touched();
     })
       ..start();
+  }
+
+  // -------------------------------------------------------------- real touches
+
+  Duration? _glides; // since then the computer may be gliding by itself
+  _Fingers? _fingers; // waiting in line
+  _Fingers? _last;
+
+  @override
+  bool touchBegins(int fingers, Offset slide) =>
+      DuoGestureSettings.realTouches &&
+      duoCanTouch(ffi) &&
+      DuoGestureSettings.natural &&
+      !pad &&
+      !monitor &&
+      _allowed &&
+      !_busy &&
+      !DuoDesktop.on &&
+      (fingers == 1 || !DuoGestureSettings.pinchPicture && !_isZoomed) &&
+      !DuoStretch.instance
+          .takes(slide, ffi.canvasModel, DuoScreenFit.current?.points);
+
+  @override
+  void touches(Map<int, Offset> at, Duration time, {bool glides = false}) {
+    if (glides) _glides = _clock.elapsed;
+    final c = ffi.canvasModel;
+    final screen = ffi.ffiModel.rect?.topLeft ?? Offset.zero;
+    final corner = Offset(c.x, c.y + c.getAdjustY());
+    double short(double v) => (v * 10).roundToDouble() / 10;
+    final to = [
+      for (final f in at.entries)
+        () {
+          final p = screen + (f.value - corner) / c.scale;
+          return [f.key, short(p.dx), short(p.dy)];
+        }()
+    ];
+    final waits = _fingers;
+    final now = _Fingers(to, short(time.inMicroseconds / 1000));
+    now.moves = _last?.same(now) ?? false;
+    _last = now;
+    if (waits != null && waits.moves && now.moves) {
+      waits
+        ..at = now.at
+        ..time = now.time;
+      return;
+    }
+    _do(() {
+      if (identical(_fingers, now)) _fingers = null;
+      DuoLibrary.instance.send
+          ?.call({'cmd': 'touch', 't': now.time, 'at': now.at});
+    });
+    _fingers = now;
+  }
+
+  @override
+  void touchOff() {
+    _last = null;
+    _do(() => DuoLibrary.instance.send?.call({'cmd': 'touch', 'off': true}));
   }
 
   // -------------------------------------------------------------- pinch, turn
@@ -934,6 +1004,28 @@ DuoGestureSink duoMonitorSink(FFI ffi) =>
 /// Only scrolls, for the button in the rail (duo_scroll_button.dart).
 DuoGestureSink duoPageSink(FFI ffi) => _RemoteSink(ffi);
 
+/// What "Real Touches" needs: a Windows computer whose helper can do it.
+bool duoCanTouch(FFI ffi) =>
+    ffi.ffiModel.pi.platform == kPeerPlatformWindows &&
+    DuoLibrary.instance.features.contains('touch');
+
+/// Fingers on their way to the computer.
+class _Fingers {
+  List<List<num>> at;
+  double time;
+
+  /// The same ones as before, they only moved: a later place can take its place.
+  /// Where one came down has to arrive.
+  bool moves = false;
+  _Fingers(this.at, this.time);
+
+  bool same(_Fingers o) =>
+      at.isNotEmpty &&
+      at.length == o.at.length &&
+      [for (var i = 0; i < at.length; i++) i]
+          .every((i) => at[i][0] == o.at[i][0]);
+}
+
 class _Move {
   Offset by;
   Offset? to;
@@ -1070,6 +1162,13 @@ class _GestureSheetState extends State<_GestureSheet> {
             else
               _speed('Tracking', DuoGestureSettings.tracking,
                   (v) => DuoGestureSettings.tracking = v),
+            if (direct && duoCanTouch(widget.ffi))
+              _switch(
+                  'Real Touches',
+                  'Windows scrolls, glides and zooms as on a tablet. '
+                      'Some older apps and games ignore that.',
+                  DuoGestureSettings.realTouches,
+                  (v) => DuoGestureSettings.realTouches = v),
             _speed('Scrolling', DuoGestureSettings.scrolling,
                 (v) => DuoGestureSettings.scrolling = v),
             _switch(

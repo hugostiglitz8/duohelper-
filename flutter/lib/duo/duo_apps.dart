@@ -23,7 +23,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_hbb/common.dart' show isTest;
+import 'package:flutter_hbb/common.dart' show isTest, showToast;
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/duo/duo_actions.dart';
 import 'package:flutter_hbb/duo/duo_cards.dart';
@@ -34,8 +34,10 @@ import 'package:flutter_hbb/duo/duo_lights.dart' show DuoMove;
 import 'package:flutter_hbb/duo/duo_questions.dart';
 import 'package:flutter_hbb/duo/duo_mic.dart';
 import 'package:flutter_hbb/duo/duo_monitor.dart';
+import 'package:flutter_hbb/duo/duo_mouse.dart';
 import 'package:flutter_hbb/duo/duo_one_device.dart';
 import 'package:flutter_hbb/duo/duo_rail.dart';
+import 'package:flutter_hbb/duo/duo_refusal.dart';
 import 'package:flutter_hbb/duo/duo_screen_fit.dart';
 import 'package:flutter_hbb/duo/duo_shots.dart';
 import 'package:flutter_hbb/duo/duo_window.dart';
@@ -89,6 +91,7 @@ class DuoAppsLink extends ChangeNotifier {
   DuoTurn? _turn; // null in the UI preview
   UuidValue? _tunnel;
   StreamSubscription? _tunnelEvents;
+  final _refusal = DuoRefusal();
   Socket? _socket;
   Timer? _retry;
   bool _connecting = false;
@@ -102,6 +105,14 @@ class DuoAppsLink extends ChangeNotifier {
   bool get isPreview => _direct;
   bool get iconsHaveMargin =>
       _direct || _ffi?.ffiModel.pi.platform == kPeerPlatformMacOS;
+
+  /// Looks and works like Windows there: the dock (duo_taskbar.dart), the
+  /// window's buttons (duo_lights.dart).
+  bool get onWindows =>
+      windowsSample || _ffi?.ffiModel.pi.platform == kPeerPlatformWindows;
+
+  /// Set by the UI preview and the tests.
+  bool windowsSample = false;
 
   /// Follow [ffi]'s session.
   void start(FFI ffi) {
@@ -129,6 +140,7 @@ class DuoAppsLink extends ChangeNotifier {
     DuoPhoneDock.instance.clear();
     front = '';
     features = {};
+    _refusal.heard();
   }
 
   /// UI preview: the helper on this Mac if there is one, else sample apps.
@@ -159,6 +171,12 @@ class DuoAppsLink extends ChangeNotifier {
     if (_socket != null || _connecting || (_retry?.isActive ?? false)) return;
     if (_failures == 0) _connect();
   }
+
+  /// Why there is no list, for someone who asks for it: null if there is one, or
+  /// if we haven't failed yet.
+  String? get trouble => _ffi == null || _failures == 0 || features.isNotEmpty
+      ? null
+      : _refusal.why ?? 'no answer';
 
   /// Someone wants the list now; try again if we had given up.
   void poke() {
@@ -261,17 +279,17 @@ class DuoAppsLink extends ChangeNotifier {
     if (_tunnel != id) return false;
     _tunnelEvents = bind.sessionStart(sessionId: id, id: ffi.id).listen((e) {
       if (e is! EventToUI_Event || _tunnel != id) return;
-      // A message box here means it can't sign in or the helper isn't there.
-      // Nobody would see it, so just hang up.
-      if (e.field0.contains('"msgbox"') && !ready) {
+      if (ready || features.isNotEmpty) return;
+      _refusal.event(e.field0, () {
         debugPrint('Duo apps: tunnel refused');
         _socket?.destroy();
-      }
+      });
     });
     return true;
   }
 
   void _closeTunnel() {
+    _refusal.over();
     final id = _tunnel;
     _tunnel = null;
     _tunnelEvents?.cancel();
@@ -319,10 +337,12 @@ class DuoAppsLink extends ChangeNotifier {
           if (ffi != null) duoPhoneTaken('${m['by']}', ffi, id: ffi.id);
           return;
         case 'hello':
+          _refusal.heard();
           _turn?.heard();
           final could = features.contains('fit');
           features = (m['features'] as List).cast<String>().toSet();
           _failures = 0;
+          DuoMouse.instance.heard(m['mouse']);
           DuoMic.instance.connected(this);
           if (!features.contains('apps')) apps = [];
           // Also after a reconnect: the helper puts the computer's own screens
@@ -348,7 +368,8 @@ class DuoAppsLink extends ChangeNotifier {
               DuoApp(a['id'] as String, a['name'] as String)
           ];
           front = m['front'] as String;
-          DuoPhoneDock.instance.appsHeard();
+          // On Windows none is while the desktop shows.
+          if (front.isNotEmpty) DuoPhoneDock.instance.appsHeard();
           _failures = 0;
           break;
         case 'icon':
@@ -462,12 +483,24 @@ void duoOpenApps(BuildContext context, GlobalKey anchor, FFI ffi) {
 }
 
 /// The rail's Dock button: our dock, or the computer's own if it can't tell us
-/// its apps. On Windows its own taskbar: as familiar there as the Dock is on a
-/// Mac (the owner, 2026-12-27).
+/// its apps. The first DuoHelper versions can't say what is in the taskbar: that
+/// itself.
 void duoDockButton(BuildContext context, GlobalKey anchor, FFI ffi) {
   final dock = DuoPhoneDock.instance;
-  if (ffi.ffiModel.pi.platform == kPeerPlatformWindows) return duoShowDock(ffi);
-  if (!dock.usable) return duoShowDock(ffi);
+  final trouble = DuoAppsLink.instance.trouble;
+  if (trouble != null &&
+      !dock.usable &&
+      ffi.ffiModel.pi.platform != kPeerPlatformMacOS) {
+    // A Mac's own Dock can come up without the helper, a PC's taskbar can't.
+    DuoAppsLink.instance.poke();
+    showToast("Can't reach DuoDesk on the computer ($trouble). Trying again.");
+    return;
+  }
+  if (!dock.usable ||
+      ffi.ffiModel.pi.platform == kPeerPlatformWindows &&
+          !DuoLibrary.instance.features.contains('pinned')) {
+    return duoShowDock(ffi);
+  }
   final last = dock.closedBy;
   dock.closedBy = null;
   final box = anchor.currentContext?.findRenderObject() as RenderBox?;

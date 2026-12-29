@@ -15,6 +15,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/duo/duo_pad.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 
 /// the owner's shortcut: AssistiveTouch off if its input contains "off", else on.
@@ -72,7 +73,8 @@ class DuoAssistive extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _timer, _lost, _still;
   (bool, Duration)? _planned;
 
-  bool get offered => link.isNotEmpty;
+  /// An iPad passes a mouse on without AssistiveTouch.
+  bool get offered => link.isNotEmpty && !duoOnPad;
 
   /// The user wants DuoDesk to switch it.
   bool get auto => offered && _auto;

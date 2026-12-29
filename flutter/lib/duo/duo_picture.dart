@@ -248,6 +248,9 @@ class DuoPictureQuality {
     await _apply(m);
   }
 
+  /// Without keeping it for this computer: a monitor has its own.
+  Future<void> forNow(DuoPictureMode m) => _apply(m);
+
   Future<void> _apply(DuoPictureMode m) async {
     _mode.value = m;
     final id = _ffi.sessionId;

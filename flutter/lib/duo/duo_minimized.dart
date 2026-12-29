@@ -7,13 +7,13 @@
 // minimize one ourselves, the dock shows itself for a moment. The way there is
 // the Mac's own animation, which is in the picture anyway: ours on top of it was
 // one too many (the owner, 2026-12-25).
+// With Windows they are in their app's icon instead (duo_taskbar.dart).
 
 import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_hbb/consts.dart' show kPeerPlatformWindows;
 import 'package:flutter_hbb/duo/duo_apps.dart';
 import 'package:flutter_hbb/duo/duo_dock.dart';
 import 'package:flutter_hbb/duo/duo_library.dart';
@@ -56,10 +56,15 @@ class DuoMinimized extends ChangeNotifier {
   /// The window in front goes into the dock.
   void minimizeFront(FFI ffi) {
     _send({'cmd': 'minimize'});
-    final dock = DuoPhoneDock.instance;
-    // Windows has its own taskbar there.
-    final windows = ffi.ffiModel.pi.platform == kPeerPlatformWindows;
-    if (dock.usable && !windows) dock.show(peek: true);
+    final dock = DuoPhoneDock.instance, link = DuoAppsLink.instance;
+    if (!dock.usable) return;
+    // DuoHelper before 0.9: the computer's own taskbar is the dock there, as
+    // with the Dock button (duoDockButton).
+    if (link.onWindows && !DuoLibrary.instance.features.contains('pinned')) {
+      return;
+    }
+    dock.show(peek: true);
+    if (link.onWindows) dock.into.value = link.front;
   }
 
   void reset() {

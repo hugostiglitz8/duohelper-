@@ -9,6 +9,8 @@ cd "$(dirname "$0")/../.."
 source duo/server.sh
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 cp -a "$app" "$work/app"
+# The window's corner shows this one before RustDesk's own.
+cp duo/linux/duodesk.png "$work/app/data/flutter_assets/assets/icon.png"
 rm -f "$work/app/server.txt"
 [[ -z "$DUO_SERVER" ]] || printf '%s\n%s\n' "$DUO_SERVER" "$DUO_SERVER_KEY" > "$work/app/server.txt"
 [[ -f "$work/app/DuoDesk.exe" && -f "$helper/duohelper.exe" ]]

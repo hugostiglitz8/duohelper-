@@ -221,7 +221,7 @@ void main() {
         // Back within the moment, a few times over.
         for (var i = 0; i < 3; i++) {
           t.view.physicalSize = phone.flipped;
-          await wait(1300);
+          await wait(600);
           expect((duoResizing.value, _asked.length), (false, 1));
           t.view.physicalSize = phone;
           await wait(300);
@@ -231,11 +231,11 @@ void main() {
 
         // It stays turned. What happens meanwhile doesn't make it earlier.
         t.view.physicalSize = phone.flipped;
-        await wait(700);
+        await wait(350);
         gFFI.ffiModel.notifyListeners();
         fit.refit();
         t.view.viewInsets = const FakeViewPadding(bottom: 200);
-        await wait(700);
+        await wait(350);
         expect((duoResizing.value, _asked.length), (false, 1));
         await wait(200);
         expect((duoResizing.value, _asked.length), (true, 2));

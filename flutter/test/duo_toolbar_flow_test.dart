@@ -12,6 +12,7 @@ import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/duo/duo_apps.dart';
 import 'package:flutter_hbb/duo/duo_actions.dart' show DuoRailButton;
 import 'package:flutter_hbb/duo/duo_context.dart';
 import 'package:flutter_hbb/duo/duo_gestures.dart';
@@ -653,6 +654,111 @@ void main() {
       await button();
       await end(t);
     });
+
+  testWidgets('Windows: its buttons at the right end, a toolbar of three rows',
+      (t) async {
+    await start(t);
+    DuoAppsLink.instance.windowsSample = true;
+    duoRailForTest = true;
+    DuoLibrary.instance.features = {'toolbar', 'context', 'move', 'minimize'};
+    final windows = DuoWindows.instance
+      ..free = false
+      ..fullCan = const ['close', 'min', 'full'];
+    addTearDown(() {
+      duoRailForTest = false;
+      windows.fullCan = const [];
+      DuoAppsLink.instance.windowsSample = false;
+      DuoFrame.instance.reset();
+    });
+    // As from File Explorer on the folded phone, without its window buttons.
+    bar.handle({
+      'type': 'toolbar-at',
+      'n': 1,
+      'at': [0, 0, 1, 280 / 1500],
+      'read': true,
+    });
+    await t.pumpWidget(MaterialApp(
+        debugShowCheckedModeBanner: false,
+        home: Material(
+            child: duoWithRail(
+                DuoRail(
+                    ffi: gFFI,
+                    toggleKeyboard: () {},
+                    showRustDeskToolbar: () {}),
+                DuoGestureRegion(
+                    ffi: gFFI,
+                    child: ColoredBox(
+                        color: const Color(0xFF8FA8C0),
+                        child: const SizedBox.expand()))))));
+    await t.pump(const Duration(milliseconds: 600));
+    await t.tap(find.byType(DuoWindowButton));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 600));
+    answer();
+    await t.pump(const Duration(milliseconds: 600));
+    await shot(t, 'windows-toolbar');
+    Rect of(DuoLight l) => t.getRect(
+        find.byWidgetPredicate((w) => w is DuoLightCircle && w.light == l));
+    final zoomed = t.getRect(find.byType(DuoToolbarZoomed));
+    expect(zoomed.height, closeTo(140 * 1.5, 40)); // half as big again
+    expect(of(DuoLight.minimize).left < of(DuoLight.full).left, isTrue);
+    expect(of(DuoLight.full).left < of(DuoLight.close).left, isTrue);
+    expect(of(DuoLight.close).right, closeTo(zoomed.right, 16));
+    expect(of(DuoLight.close).top >= zoomed.bottom, isTrue);
+    sent.clear();
+    await t.tap(find.byWidgetPredicate(
+        (w) => w is DuoLightCircle && w.light == DuoLight.minimize));
+    await t.pump(const Duration(milliseconds: 600));
+    expect([for (final m in sent) m['cmd']], contains('minimize'));
+    await end(t);
+  });
+
+  testWidgets('Real Touches: Windows gets the fingers in its own pixels',
+      (t) async {
+    await start(t);
+    final was = gFFI.ffiModel.pi.platform;
+    gFFI.ffiModel.pi.platform = kPeerPlatformWindows;
+    DuoLibrary.instance.features = {'touch'};
+    addTearDown(() {
+      gFFI.ffiModel.pi.platform = was;
+      DuoGestureSettings.realTouches = false;
+    });
+    Future<void> swipe() async {
+      sent.clear();
+      _mouse.clear();
+      final g = await t.startGesture(const Offset(200, 500));
+      await t.pump(const Duration(milliseconds: 20));
+      for (var i = 0; i < 5; i++) {
+        await g.moveBy(const Offset(0, -40),
+            timeStamp: Duration(milliseconds: 20 + 10 * i));
+        await t.pump(const Duration(milliseconds: 10));
+      }
+      await g.up(timeStamp: const Duration(milliseconds: 71));
+      await t.pump(const Duration(milliseconds: 10));
+    }
+
+    await swipe(); // off at first
+    expect([for (final m in sent) m['cmd']], isNot(contains('touch')));
+    DuoGestureSettings.realTouches = true;
+    await swipe();
+    final all = [
+      for (final m in sent)
+        if (m['cmd'] == 'touch') m
+    ];
+    // The picture is half as big on the phone.
+    expect((all.first['at'] as List).single.sublist(1), [400, 1000]);
+    expect((all[all.length - 2]['at'] as List).single.sublist(1), [400, 600]);
+    expect(all.last['at'], isEmpty);
+    expect(all.last['t'], 71);
+    expect(_mouse.join(), isNot(contains('trackpad')));
+    // The next finger stops the glide, a tap is still the mouse's.
+    sent.clear();
+    await t.tapAt(const Offset(200, 500));
+    await t.pump(const Duration(milliseconds: 50));
+    expect(sent.first, {'cmd': 'touch', 'stop': true});
+    expect(_mouse.join(), contains('down'));
+    await end(t);
+  });
 
   testWidgets("the rail's small warning about Wi-Fi leaves its button alone",
       (t) async {

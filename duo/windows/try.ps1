@@ -63,15 +63,23 @@ Check 'the helper answers again' (Hello)
 $p = Start-Process $setup -PassThru; Start-Sleep 5; Picture 'setup-again'
 $p | Stop-Process -Force; Get-Process DuoDesk-Setup -ErrorAction SilentlyContinue | Stop-Process -Force
 
-# The app, from the Start menu
+# The app, from the Start menu, with a made-up server (127.0.0.9) as package.sh would bring it
+Set-Content "$env:ProgramFiles\DuoDesk\app\server.txt" "127.0.0.9`nkey="
 Start-Process $link; Start-Sleep 20; Picture 'app'
 $running = Get-Process DuoDesk -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process -Filter "Name='DuoDesk.exe'" | ForEach-Object { Write-Host "     $($_.ProcessId) from $($_.ParentProcessId), session $($_.SessionId): $($_.CommandLine)" }
+Get-Service | Where-Object { $_.Name -like '*Duo*' } | ForEach-Object { Write-Host "     service $($_.Name) $($_.Status)" }
 Check 'the app runs' ($running)
-Check 'it does not take itself for an installed RustDesk' (-not (Get-Service DuoDesk -ErrorAction SilentlyContinue) -and -not ($running.Count -gt 1))
+# An installed RustDesk has a service, and processes with these arguments. (The second
+# process here, --run-as-system, comes from everything running as administrator.)
+$lines = (Get-CimInstance Win32_Process -Filter "Name='DuoDesk.exe'").CommandLine -join "`n"
+Check 'it does not take itself for an installed RustDesk' (-not (Get-Service DuoDesk -ErrorAction SilentlyContinue) -and $lines -notmatch '--(server|service|tray)\b')
 Setup '/S' 2
 Check 'an open app is left alone' ((Test-Path $app) -and (Get-Process DuoDesk -ErrorAction SilentlyContinue))
-$running | Stop-Process -Force; Start-Sleep 2
-Get-ChildItem "$env:APPDATA\DuoDesk\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | Get-Content -Tail 20
+Get-Process DuoDesk -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 3
+$log = Get-ChildItem "$env:APPDATA\DuoDesk\log" -Recurse -Filter *.log -ErrorAction SilentlyContinue | Get-Content
+$log | Select-Object -Last 15
+if ($env:STAND_IN -ne '1') { Check 'it uses the server from server.txt' ($log -match '127\.0\.0\.9') }
 
 # _? makes the uninstaller stay, so that its end can be waited for; it can't delete itself then.
 $p = Run "$env:ProgramFiles\DuoDesk\Uninstall.exe" "/S _?=$env:ProgramFiles\DuoDesk" 120

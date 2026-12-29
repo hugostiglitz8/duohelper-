@@ -322,8 +322,8 @@ class DuoRemoteLink extends ChangeNotifier {
   DuoGestureSink sink() => DuoRemoteSink(this);
   bool get hasMedia => true;
 
-  /// More for the remote's settings.
-  Widget? settings() => null;
+  /// Buttons above the trackpad. [small]: there is only room in the top row.
+  Widget? bar({required bool small}) => null;
   bool get isMonitor => false;
 
   /// May the iPhone's keyboard come up by itself, after a click in a text field?

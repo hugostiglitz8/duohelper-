@@ -75,6 +75,7 @@ import 'package:flutter_hbb/duo/duo_terminal.dart';
 import 'package:flutter_hbb/duo/duo_screen_fit.dart';
 import 'package:flutter_hbb/duo/duo_scroll_button.dart';
 import 'package:flutter_hbb/duo/duo_status.dart';
+import 'package:flutter_hbb/duo/duo_touches.dart';
 import 'package:flutter_hbb/duo/duo_window.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -498,7 +499,10 @@ class _DuoRailState extends State<DuoRail> with WidgetsBindingObserver {
     // room for it; on its side only the way back (the owner, 2026-12-27).
     final snapped = DuoMove.instance.snapped.value;
     final tallPhone = mq.size.height > mq.size.width;
-    final snap = !up && DuoMove.instance.hasButton && (tallPhone || snapped);
+    // Unfolded there is room either way.
+    final snap = !up &&
+        DuoMove.instance.hasButton &&
+        (tallPhone || snapped || duoPhoneOpen);
     // The menus and settings are in what a swipe down brings, and so does this
     // button (the owner, 2026-12-27, in place of the big toolbar's). A computer that
     // can't do that has them in a list beside it.
@@ -611,10 +615,10 @@ class _DuoRailState extends State<DuoRail> with WidgetsBindingObserver {
           DuoPhoneDock.instance.isOpen &&
           h - kDuoDockMargin - kDuoDockHeight < t.dock + tall + 48;
       final dockTop = covered ? DuoRailTops.dockUp + low : t.dock + tall;
-      // The windows button on top: it comes and goes, the window button stays.
-      final app = [if (several) windows, window];
-      final appTop =
-          dockTop - DuoRailTops.gap - DuoRailCapsule.heightOf(app.length);
+      // The windows button comes and goes below the window button, which always
+      // stays where it is with both (the owner, 2026-12-28).
+      final app = [window, if (several) windows];
+      final appTop = dockTop - DuoRailTops.gap - DuoRailCapsule.heightOf(2);
       // More buttons than on the Duo, or the dock below: upwards.
       final inputTop = min(t.input + tall - 36 * max(0, input.length - 3),
           appTop - 10 - DuoRailCapsule.heightOf(input.length));
@@ -691,9 +695,7 @@ class _DuoRailState extends State<DuoRail> with WidgetsBindingObserver {
                   key: ValueKey(g.$1),
                   duration: const Duration(milliseconds: 250),
                   curve: Curves.easeOut,
-                  top: g.$1 == 'app' ? null : fit[i],
-                  // It grows upwards, its lower button stays.
-                  bottom: g.$1 == 'app' ? h - fit[i] - heights[i] : null,
+                  top: fit[i],
                   left: left,
                   child: Offstage(
                       offstage: covered,
@@ -966,7 +968,9 @@ class _SessionPanelState extends State<_SessionPanel> {
         widget.close();
         duoSwitchToTerminal();
       }),
-      if (!duoPhoneOpen && !duoOnRegularPhone && !duoOnPad) // always full screen
+      if (!duoPhoneOpen &&
+          !duoOnRegularPhone &&
+          !duoOnPad) // always full screen
         _section(
             'View',
             DuoPictureChoice(
@@ -1051,8 +1055,8 @@ class _SessionPanelState extends State<_SessionPanel> {
             selected: duoOnPad
                 ? min(DuoPill.instance.when.index, 1)
                 : DuoPill.instance.when.index,
-            onChanged: (i) => setState(() => DuoPill.instance.setWhen(
-                DuoPillWhen.values[duoOnPad && i == 1 ? 2 : i])),
+            onChanged: (i) => setState(() => DuoPill.instance
+                .setWhen(DuoPillWhen.values[duoOnPad && i == 1 ? 2 : i])),
           )),
       _button('Pill Buttons', Icons.keyboard_command_key, () {
         final nav = Navigator.of(context, rootNavigator: true).context;
@@ -1261,6 +1265,7 @@ class _SessionPanelState extends State<_SessionPanel> {
         widget.close();
         widget.showRustDeskToolbar();
       }),
+      const DuoShowTouchesSwitch(),
       _button('Disconnect', Icons.close, () {
         widget.close();
         clientClose(ffi.sessionId, ffi);

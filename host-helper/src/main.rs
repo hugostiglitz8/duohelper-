@@ -6,6 +6,14 @@ mod desk;
 mod menus;
 mod remote;
 mod server;
+#[cfg(any(windows, test))]
+mod taskbar;
+#[cfg(any(windows, test))]
+mod toolbar;
+#[cfg(any(windows, test))]
+mod touch;
+#[cfg(any(windows, test))]
+mod tray;
 mod typing;
 
 #[cfg(target_os = "linux")]
@@ -20,6 +28,7 @@ use server::Host;
 const USAGE: &str = "duohelper              run the helper
 duohelper --check      show what works on this computer
 duohelper --apps       list the open apps
+duohelper --taskbar    list what is in the taskbar (Windows)
 duohelper --library    list the installed apps
 duohelper --focus      after 3 s, say whether a text field has the focus
 duohelper --fit W H    phone-sized screen for 10 s, then put it back
@@ -47,6 +56,14 @@ fn main() {
                 let icon = h.icon(&a.id).map_or(0, |p| p.len());
                 let front = if a.id == list.front { "*" } else { " " };
                 println!("{front} {}  [{}]  icon {icon} bytes", a.name, a.id);
+            }
+            0
+        }
+        ["--taskbar"] => {
+            let mut h = platform::new();
+            h.apps();
+            for a in h.taskbar().unwrap_or_default() {
+                println!("{}  [{}]", a.name, a.id);
             }
             0
         }

@@ -160,7 +160,7 @@ void main() {
       expect(t.getRect(labelled('Menus')).bottom,
           lessThan(t.getRect(labelled('Microphone')).top));
       await picture(t, 'rail-$name-1');
-      // The windows button comes above it, the others stay where they are.
+      // The windows button comes below it, the others stay where they are.
       front(3);
       await t.pump();
       await t.pump(const Duration(milliseconds: 100));
@@ -172,8 +172,9 @@ void main() {
         expect((t.getRect(window).top - alone.top).abs(), lessThan(1));
         expect(t.getRect(dock), low);
       }
-      expect(t.getRect(several).bottom,
-          lessThanOrEqualTo(t.getRect(window).top + 1));
+      expect(t.getRect(several).top,
+          greaterThanOrEqualTo(t.getRect(window).bottom - 1));
+      expect(t.getRect(several).bottom, lessThan(t.getRect(dock).top));
       expect(find.ancestor(of: several, matching: find.byType(DuoRailCapsule)),
           findsOneWidget);
       await picture(t, 'rail-$name-3');

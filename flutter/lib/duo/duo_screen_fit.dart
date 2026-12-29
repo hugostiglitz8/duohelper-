@@ -186,7 +186,7 @@ class DuoScreenFit with WidgetsBindingObserver {
   /// too. Moving about, it can turn for a moment, and each new size takes the
   /// computer seconds, there and back (the owner, 2026-12-28). Meanwhile the picture
   /// is there as it was, with bars, and works. Not for folding.
-  static const _turnTakes = Duration(milliseconds: 1500);
+  static const _turnTakes = Duration(milliseconds: 800);
   Timer? _turned; // runs while we wait for that
   Timer? _meant; // runs after iOS's side has waited already
   Size? _shape; // the phone's when we last looked what to ask for

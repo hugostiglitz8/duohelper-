@@ -473,6 +473,74 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('floating buttons can be swiped away', (t) async {
+    addTearDown(() async {
+      await setDuoFullScreen(false, gFFI);
+      duoRailForTest = false;
+    });
+    double width() => t.getSize(find.byType(TerminalView)).width;
+    final keypad = find.bySemanticsLabel(RegExp('^Keypad'));
+    duoRailForTest = true;
+
+    // Fixed Vertical Bar: they stay.
+    await setDuoFullScreen(false, gFFI);
+    await page(t, closedDuo, safe: closedSafe);
+    await t.pump();
+    final narrow = width();
+    await t.drag(keypad, const Offset(60, 0));
+    await t.pumpAndSettle();
+    expect((width(), keypad.evaluate().length), (narrow, 1));
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+
+    await setDuoFullScreen(true, gFFI);
+    await page(t, closedDuo, safe: closedSafe);
+    say(0, text);
+    await t.pump();
+    expect(width(), narrow);
+    // The text keeps its width while the finger is down.
+    final finger = await t.startGesture(t.getCenter(keypad));
+    await finger.moveBy(const Offset(30, 0));
+    await t.pump();
+    expect(width(), narrow);
+    await finger.up();
+    await t.pumpAndSettle();
+    expect(keypad, findsNothing);
+    expect(width(), closedDuo.width - 4);
+    // Below the camera, which is there still.
+    expect(t.getTopLeft(find.byType(TerminalView)).dy, greaterThan(66.5));
+    expect(t.takeException(), isNull);
+    await _picture(t, 'closed-away');
+
+    // A swipe in the middle of the text does nothing, one from the edge does.
+    await t.dragFrom(const Offset(230, 400), const Offset(-80, 0));
+    await t.pumpAndSettle();
+    expect(keypad, findsNothing);
+    await t.dragFrom(const Offset(460, 400), const Offset(-60, 0));
+    await t.pumpAndSettle();
+    expect(keypad, findsOneWidget);
+    expect(width(), narrow);
+    // Beside the buttons is near enough; and one still scrolls there.
+    await t.dragFrom(const Offset(350, 400), const Offset(60, 0));
+    await t.pumpAndSettle();
+    expect(keypad, findsNothing);
+    await t.dragFrom(const Offset(460, 400), const Offset(-60, 0));
+    await t.pumpAndSettle();
+    say(0, [for (var i = 0; i < 200; i++) 'line $i'].join('\r\n'));
+    await t.pump();
+    final place = t.state<ScrollableState>(find.descendant(
+        of: find.byType(TerminalView), matching: find.byType(Scrollable)));
+    await t.dragFrom(const Offset(350, 300), const Offset(0, 120));
+    await t.pump();
+    expect(place.position.pixels, lessThan(place.position.maxScrollExtent));
+    // The buttons themselves still work.
+    await press(t, 'New terminal');
+    await t.pump();
+    expect(opened.last, 1);
+    await t.pump(const Duration(seconds: 1));
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('sizes', (t) async {
     addTearDown(() => duoRailForTest = false);
     for (final (name, size, safe, keyboard) in [

@@ -11,11 +11,15 @@
 // The button shows the app in front, with the lights over it
 // ([DuoFrontAppIcon]): so it is clear which one they are for.
 //
+// With a Windows computer they are Windows' own (the owner, 2026-12-28): minimize,
+// maximize, close, in that order, at the toolbar's right end as in every window
+// there. A window's own three are not brought up big: they are wide enough.
+//
 // The big toolbar (duo_toolbar.dart) comes up along with them, and they are in a
 // row under it, from the button too (the owner, 2026-12-25; always since 2026-12-27).
-// A swipe up from that row puts the big toolbar away, like one from the toolbar,
-// and so does the arrow level with it, at the toolbar's other end (the owner,
-// 2026-12-28).
+// A swipe up from that row (not from blue) puts the big toolbar away, like one
+// from the toolbar. An arrow for that beside them went again: the owner hated it
+// (builds 126 to 129).
 //
 // A small window shows its own three buttons on the picture: a tap on those
 // brings up the same ones in a row over them ([duoFloatingLights]).
@@ -26,9 +30,9 @@
 // it bigger or smaller (feature "resize"). Snapped to a side it has one bar
 // instead (duo_split.dart). For the desktop mode to come as well.
 // Or in one go: the finger that lands on blue slides on, and the window goes
-// along until it lifts ([DuoMove.carry]; the owner, 2026-12-27). Only a quick swipe
-// up from blue is for the big toolbar, as from the others: to move the window
-// up, hold blue for a moment first (the owner, 2026-12-28).
+// along until it lifts ([DuoMove.carry]; the owner, 2026-12-27). Also up: a swipe up
+// from blue doesn't put the big toolbar away, as one from the others does. That
+// was clunky (the owner, 2026-12-28, build 126).
 
 import 'dart:async';
 import 'dart:math';
@@ -64,7 +68,22 @@ enum DuoLight {
   final String label;
   final Color color;
   const DuoLight(this.label, this.color);
+
+  String name() => this == full && DuoAppsLink.instance.onWindows
+      ? (DuoWindows.instance.free ? 'Maximize' : 'Restore')
+      : label;
 }
+
+/// The window's own three, in the order that they have there.
+List<DuoLight> get _own => DuoAppsLink.instance.onWindows
+    ? const [DuoLight.minimize, DuoLight.full, DuoLight.close]
+    : const [DuoLight.close, DuoLight.minimize, DuoLight.full];
+
+/// [move] goes to the other end of the [row] from close.
+List<DuoLight> _with(List<DuoLight> own, bool move, {required bool row}) =>
+    row && DuoAppsLink.instance.onWindows
+        ? [if (move) DuoLight.move, ...own]
+        : [...own, if (move) DuoLight.move];
 
 /// Where the circles go: in a column left of [button] (right, if there is no
 /// room), yellow level with it.
@@ -72,6 +91,15 @@ class DuoLightsPlace {
   static const double size = 42, pitch = 54, gap = 16;
   final List<Offset> centers;
   const DuoLightsPlace._(this.centers);
+
+  /// Windows: a row under the big [toolbar], or over it at the bottom of the
+  /// screen, that ends where it ends.
+  factory DuoLightsPlace.end(Size screen, int n, Rect toolbar) {
+    final right = min(toolbar.right, screen.width - 6);
+    final dots = Rect.fromLTWH(
+        right - 8 - size - (n - 1) * pitch + 6, toolbar.top, 40, 14);
+    return DuoLightsPlace.row(dots, screen, n, toolbar);
+  }
 
   /// In a row, the first over the window's own at [dots]; under the big
   /// [toolbar] if that is there, or over it at the bottom of the screen.
@@ -136,20 +164,10 @@ class DuoLightsPlace {
   Rect get bar =>
       Rect.fromPoints(centers.first, centers.last).inflate(size / 2 + 8);
 
-  /// The arrow that puts the big [toolbar] away: as high as the row, under the
-  /// toolbar's right end. Beside the row if that would be on it.
-  Rect arrow(Size screen, Rect toolbar) {
-    final row = bar, d = row.height;
-    var x = max(toolbar.right - d, row.right + 10);
-    x = min(x, screen.width - 8 - d);
-    if (x < row.right + 10) x = row.left - 10 - d;
-    return Rect.fromLTWH(x, row.top, d, d);
-  }
-
-  /// "Quit Safari" for the first one: under a row, beside a column.
-  Rect quit(Size screen, double width) {
+  /// "Quit Safari" for the first one, or [of] them: under a row, beside a column.
+  Rect quit(Size screen, double width, [int of = 0]) {
     const h = 46.0;
-    final c = centers.first;
+    final c = centers[max(0, of)];
     if (_row) {
       final below = c.dy + size / 2 + 16;
       final top =
@@ -190,12 +208,17 @@ void _do(DuoLight light, OverlayState overlay, FFI ffi) {
 }
 
 /// Which buttons a window has that says it [can] do these.
-List<DuoLight> duoLightsFor(List<String> can, {required bool move}) => [
-      if (can.contains('close')) DuoLight.close,
-      if (can.contains('min')) DuoLight.minimize,
-      if (can.contains('full')) DuoLight.full,
-      if (move) DuoLight.move,
-    ];
+List<DuoLight> duoLightsFor(List<String> can, {required bool move}) {
+  const names = {
+    DuoLight.close: 'close',
+    DuoLight.minimize: 'min',
+    DuoLight.full: 'full'
+  };
+  return _with([
+    for (final l in _own)
+      if (can.contains(names[l])) l
+  ], move, row: true);
+}
 
 /// The big ones over a small window's own, which are at [dots].
 void duoFloatingLights(BuildContext context, FFI ffi, Rect dots) {
@@ -321,24 +344,23 @@ class _DuoWindowButtonState extends State<DuoWindowButton> {
     if (box == null || _entry != null) return false;
     _button = Rect.fromPoints(box.localToGlobal(Offset.zero),
         box.localToGlobal(box.size.bottomRight(Offset.zero)));
-    _all = [
-      ...DuoLight.values.take(3),
-      if (DuoMove.instance.offered) DuoLight.move,
-    ];
     final screen = MediaQuery.of(context).size, bar = DuoToolbar.instance;
     final toolbar = bar.placeWithLights(screen, widget.ffi);
     final row = toolbar != null;
+    _all = _with(_own, DuoMove.instance.offered, row: row);
     final own = row ? DuoFrame.instance.ownLights : null;
     final all = own == null ? null : duoPictureRect(widget.ffi);
-    _place = row
-        ? DuoLightsPlace.row(
-            own != null && all != null
-                ? DuoFrame.on(own, all)
-                : toolbar.topLeft & const Size(40, 14),
-            screen,
-            _all.length,
-            toolbar)
-        : DuoLightsPlace(_button, screen, _all.length, toolbar);
+    _place = row && DuoAppsLink.instance.onWindows
+        ? DuoLightsPlace.end(screen, _all.length, toolbar)
+        : row
+            ? DuoLightsPlace.row(
+                own != null && all != null
+                    ? DuoFrame.on(own, all)
+                    : toolbar.topLeft & const Size(40, 14),
+                screen,
+                _all.length,
+                toolbar)
+            : DuoLightsPlace(_button, screen, _all.length, toolbar);
     _loose.value = false;
     _hot.value = null;
     _stays.value = stays;
@@ -561,11 +583,6 @@ class _LightsState extends State<_Lights> {
   Timer? _held;
   int? _finger;
   Offset _start = Offset.zero;
-  Duration _since = Duration.zero;
-  bool _swipes = false; // up from blue, and quick
-
-  /// Held this long, blue has the window, whichever way the finger goes.
-  static const _takes = Duration(milliseconds: 250);
 
   @override
   void initState() {
@@ -588,6 +605,9 @@ class _LightsState extends State<_Lights> {
       return;
     }
     if (a == null || !duoCanQuit(a.id)) return;
+    // Windows: the same as close, for an app's only window.
+    if (DuoAppsLink.instance.onWindows &&
+        DuoWindows.instance.frontAll.length < 2) return;
     _held = Timer(_hold, () {
       HapticFeedback.mediumImpact();
       widget.quit.value = true;
@@ -601,8 +621,6 @@ class _LightsState extends State<_Lights> {
     if (_finger != null || duoStatusTap(e)) return;
     _finger = e.pointer;
     _start = e.position;
-    _since = e.timeStamp;
-    _swipes = false;
     widget.hot.value = widget.place.near(e.position);
   }
 
@@ -613,15 +631,12 @@ class _LightsState extends State<_Lights> {
       final up = widget.row && DuoToolbar.instance.active && d.dx.abs() < -d.dy;
       final blue = widget.all[began] == DuoLight.move;
       if (blue && d.distance > 14) {
-        _swipes = up && (_swipes || e.timeStamp - _since < _takes);
-        if (!_swipes) {
-          _leave();
-          widget.pick(began);
-          DuoMove.instance.carry(e.pointer, d, e.position);
-          return;
-        }
+        _leave();
+        widget.pick(began);
+        DuoMove.instance.carry(e.pointer, d, e.position);
+        return;
       }
-      if (up && d.dy < -22 && (!blue || _swipes)) {
+      if (up && !blue && d.dy < -22) {
         _leave();
         DuoToolbar.instance.swipedAway();
         return;
@@ -657,27 +672,12 @@ class _LightsState extends State<_Lights> {
     widget.hot.value = null;
   }
 
-  Widget _arrow() => Semantics(
-        label: 'Smaller toolbar',
-        button: true,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: DuoToolbar.instance.swipedAway,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-                color: const Color(0xF02A2C30),
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white12, width: 0.7)),
-            child: const Icon(Icons.keyboard_arrow_up,
-                color: Colors.white, size: 38),
-          ),
-        ),
-      );
-
   Widget _quitButton() {
     final a = _app!;
+    final name =
+        DuoAppsLink.instance.onWindows ? 'Close all windows' : 'Quit ${a.name}';
     return Semantics(
-      label: 'Quit ${a.name}',
+      label: name,
       button: true,
       excludeSemantics: true,
       child: GestureDetector(
@@ -701,7 +701,7 @@ class _LightsState extends State<_Lights> {
               DuoAppIcon(id: a.id, name: a.name, size: 26),
               const SizedBox(width: 10),
               Expanded(
-                child: Text('Quit ${a.name}',
+                child: Text(name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textScaler: TextScaler.noScaling,
@@ -766,7 +766,8 @@ class _LightsState extends State<_Lights> {
                       child: DecoratedBox(
                           decoration: BoxDecoration(
                               color: const Color(0xF02A2C30),
-                              borderRadius: BorderRadius.circular(40),
+                              borderRadius: BorderRadius.circular(
+                                  DuoAppsLink.instance.onWindows ? 14 : 40),
                               border: Border.all(
                                   color: Colors.white12, width: 0.7))),
                     ),
@@ -782,7 +783,7 @@ class _LightsState extends State<_Lights> {
                     child: Opacity(
                       opacity: t.clamp(0, 1),
                       child: Semantics(
-                        label: l.label,
+                        label: l.name(),
                         button: true,
                         onTap: () => widget.pick(i),
                         child: ValueListenableBuilder<int?>(
@@ -799,22 +800,13 @@ class _LightsState extends State<_Lights> {
                 ),
             ]),
           ),
-          if (widget.toolbar case final toolbar? when row)
-            ListenableBuilder(
-              listenable: Listenable.merge([widget.quit, DuoToolbar.instance]),
-              builder: (context, _) => widget.quit.value ||
-                      !DuoToolbar.instance.active
-                  ? const SizedBox.shrink()
-                  : Positioned.fromRect(
-                      rect: place.arrow(MediaQuery.of(context).size, toolbar),
-                      child: _arrow()),
-            ),
           ValueListenableBuilder<bool>(
             valueListenable: widget.quit,
             builder: (context, quit, _) => !quit || _app == null
                 ? const SizedBox.shrink()
                 : Positioned.fromRect(
-                    rect: place.quit(MediaQuery.of(context).size, _quitWidth),
+                    rect: place.quit(MediaQuery.of(context).size, _quitWidth,
+                        all.indexOf(DuoLight.close)),
                     child: _quitButton()),
           ),
         ]),
@@ -836,7 +828,7 @@ class DuoFrontAppIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-      listenable: DuoAppsLink.instance,
+      listenable: Listenable.merge([DuoAppsLink.instance, DuoWindows.instance]),
       builder: (_, __) {
         final a = duoFrontApp();
         if (a == null) return DuoSvgIcon(DuoSvg.window, width: plain);
@@ -879,16 +871,45 @@ class DuoFrontAppIcon extends StatelessWidget {
                           glass ? kDuoGlassInk.withOpacity(0.9) : kDuoRailGlass,
                       borderRadius: BorderRadius.vertical(top: r))),
             ),
-            for (final (i, l) in DuoLight.values.take(3).indexed)
+            if (DuoAppsLink.instance.onWindows)
+              // Over the whole width, the last one on red as in a window there.
               Positioned(
-                left: (5 + 9.5 * i) * k,
-                top: 1.5 * k,
-                width: 7 * k,
-                height: 7 * k,
-                child: DecoratedBox(
-                    decoration:
-                        BoxDecoration(color: l.color, shape: BoxShape.circle)),
-              ),
+                left: 0,
+                right: 0,
+                top: 0,
+                height: 10 * k,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.vertical(top: r),
+                  child: Row(children: [
+                    for (final l in _own)
+                      Expanded(
+                        child: ColoredBox(
+                          color: l == DuoLight.close
+                              ? _closeRed
+                              : Colors.transparent,
+                          child: SizedBox.expand(
+                              child: Center(
+                                  child: CustomPaint(
+                                      size: Size.square(6 * k),
+                                      painter: DuoCaptionSign(l,
+                                          line: 1.1 * k,
+                                          back: !DuoWindows.instance.free)))),
+                        ),
+                      ),
+                  ]),
+                ),
+              )
+            else
+              for (final (i, l) in DuoLight.values.take(3).indexed)
+                Positioned(
+                  left: (5 + 9.5 * i) * k,
+                  top: 1.5 * k,
+                  width: 7 * k,
+                  height: 7 * k,
+                  child: DecoratedBox(
+                      decoration: BoxDecoration(
+                          color: l.color, shape: BoxShape.circle)),
+                ),
             if (glass)
               Positioned.fill(
                 top: 10 * k,
@@ -910,14 +931,17 @@ class DuoLightCircle extends StatelessWidget {
   const DuoLightCircle(this.light,
       {super.key, this.size = DuoLightsPlace.size});
 
-  @override
-  Widget build(BuildContext context) => Container(
+  /// One of Windows', as big as the circles.
+  Widget _windows() => Container(
         width: size,
         height: size,
         decoration: BoxDecoration(
-          color: light.color,
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.black12, width: 0.7),
+          color: switch (light) {
+            DuoLight.close => _closeRed,
+            DuoLight.move => const Color(0xFF0067C0),
+            _ => const Color(0xFF45484F),
+          },
+          borderRadius: BorderRadius.circular(8),
           boxShadow: const [
             BoxShadow(
                 color: Colors.black38, blurRadius: 12, offset: Offset(0, 3))
@@ -925,8 +949,81 @@ class DuoLightCircle extends StatelessWidget {
         ),
         child: light == DuoLight.move
             ? Icon(Icons.open_with, color: Colors.white, size: size * 0.52)
-            : CustomPaint(painter: _LightSign(light)),
+            : Center(
+                child: CustomPaint(
+                    size: Size.square(size * 0.36),
+                    painter: DuoCaptionSign(light,
+                        line: 1.7, back: !DuoWindows.instance.free))),
       );
+
+  @override
+  Widget build(BuildContext context) => DuoAppsLink.instance.onWindows
+      ? _windows()
+      : Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: light.color,
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.black12, width: 0.7),
+            boxShadow: const [
+              BoxShadow(
+                  color: Colors.black38, blurRadius: 12, offset: Offset(0, 3))
+            ],
+          ),
+          child: light == DuoLight.move
+              ? Icon(Icons.open_with, color: Colors.white, size: size * 0.52)
+              : CustomPaint(painter: _LightSign(light)),
+        );
+}
+
+/// The red of Windows' close button.
+const _closeRed = Color(0xFFC42B1C);
+
+/// The signs on Windows' buttons, with thin lines. [back]: the window fills the
+/// screen, so the middle one makes it smaller.
+class DuoCaptionSign extends CustomPainter {
+  final DuoLight light;
+  final double line;
+  final bool back;
+  const DuoCaptionSign(this.light, {required this.line, this.back = false});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = line
+      ..strokeCap = StrokeCap.round;
+    final w = size.width, h = size.height;
+    RRect box(double x, double y, double side) => RRect.fromRectAndRadius(
+        Rect.fromLTWH(x, y, side, side), Radius.circular(side * 0.16));
+    switch (light) {
+      case DuoLight.minimize:
+        canvas.drawLine(Offset(0, h / 2), Offset(w, h / 2), p);
+      case DuoLight.close:
+        canvas.drawLine(Offset.zero, Offset(w, h), p);
+        canvas.drawLine(Offset(w, 0), Offset(0, h), p);
+      default:
+        if (!back) {
+          canvas.drawRRect(box(0, 0, w), p);
+          return;
+        }
+        // The one behind shows only its upper right.
+        canvas.drawRRect(box(0, h * 0.24, w * 0.76), p);
+        canvas.drawPath(
+            Path()
+              ..moveTo(w * 0.26, 0)
+              ..lineTo(w * 0.84, 0)
+              ..quadraticBezierTo(w, 0, w, h * 0.16)
+              ..lineTo(w, h * 0.74),
+            p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(DuoCaptionSign old) =>
+      old.light != light || old.back != back || old.line != line;
 }
 
 /// As the Mac draws them when the pointer is near.
@@ -1231,12 +1328,18 @@ class DuoMove {
   /// More than one window at a time shows.
   bool get _several => duoPhoneOpen || snapped.value || DuoDesktop.on;
 
-  /// Only regular iPhones have the button. Never the folded Duo (the owner,
-  /// 2026-12-27); the unfolded one not until the owner wants it there.
+  /// Regular iPhones have the button, the unfolded Duo and an iPad too since
+  /// 2026-12-28. Never the folded Duo (the owner, 2026-12-27).
   bool get hasButton =>
-      duoOnRegularPhone &&
+      (duoOnRegularPhone || duoPhoneOpen) &&
       !DuoDesktop.on &&
       DuoLibrary.instance.features.contains('snap-front');
+
+  bool _snaps = false; // began with the button
+
+  /// It began with the button for a window that was snapped: [offer] as soon as
+  /// the computer has it.
+  bool _offers = false;
 
   void snapButton(OverlayState overlay, FFI ffi) {
     if (moving) return;
@@ -1246,7 +1349,15 @@ class DuoMove {
     }
     if (!hasButton) return;
     HapticFeedback.selectionClick();
-    snapped.value = true;
+    // Unfolded there are several windows anyway: nothing to come back from.
+    snapped.value = !duoPhoneOpen;
+    // One that is snapped already stays where it is, and the others come up in
+    // the free half, if there is one (the owner, build 128).
+    if (duoPhoneOpen && dock != null) {
+      _offers = !DuoFrame.instance.pair;
+      start(overlay, ffi);
+      return;
+    }
     start(overlay, ffi, snap: true);
   }
 
@@ -1264,6 +1375,7 @@ class DuoMove {
   void start(OverlayState overlay, FFI ffi, {bool snap = false}) {
     if (moving) return;
     _ffi = ffi;
+    _snaps = snap;
     _by = Offset.zero;
     _corner = null;
     _scale = DuoWindows.instance.sample ? 1 : null;
@@ -1314,6 +1426,7 @@ class DuoMove {
 
   void _close() {
     skip();
+    _offers = false;
     _endCarry();
     _dropped = false;
     touched();
@@ -1348,7 +1461,7 @@ class DuoMove {
     }
     if (m['ok'] != true) {
       _close();
-      final snap = snapped.value && DuoFrame.instance.dock == null;
+      final snap = _snaps && DuoFrame.instance.dock == null;
       if (snap) unsnap();
       showToast(
           snap ? "That window can't be snapped" : "That window can't be moved");
@@ -1357,6 +1470,10 @@ class DuoMove {
     final at = _ffi == null ? null : duoPictureRect(_ffi!);
     _scale =
         at == null || at.isEmpty ? 1 : (m['w'] as num).toDouble() / at.width;
+    if (_offers) {
+      _offers = false;
+      offer();
+    }
     // The finger was there first.
     if (carrying || _dropped) {
       _next?.cancel();

@@ -15,7 +15,7 @@ class DuoDockRow {
   static const double pad = 10;
 
   /// Widths from right to left, the way it scrolls (0 = its right end, which is
-  /// what shows first); [icon] says which are no separator line.
+  /// what shows first; from left to right in the one for Windows); [icon] says which are no separator line.
   List<double> widths = const [];
   List<bool> icon = const [];
   double view = 0;
@@ -105,10 +105,14 @@ class DuoDockFade extends StatelessWidget {
   final ScrollController scroll;
   final DuoDockRow row;
   final Widget child;
+
+  /// It scrolls from its left end.
+  final bool fromLeft;
   const DuoDockFade(
       {super.key,
       required this.scroll,
       required this.row,
+      this.fromLeft = false,
       required this.child});
 
   @override
@@ -124,13 +128,15 @@ class DuoDockFade extends StatelessWidget {
             // Comes and goes over the first points of the way.
             Color edge(double more) =>
                 Color.fromRGBO(255, 255, 255, 1 - (more / 12).clamp(0.0, 1.0));
+            final (left, right) =
+                fromLeft ? (at, row.end - at) : (row.end - at, at);
             final w = max(80.0, r.width);
             return LinearGradient(
               colors: [
-                edge(row.end - at),
+                edge(left),
                 const Color(0xFFFFFFFF),
                 const Color(0xFFFFFFFF),
-                edge(at),
+                edge(right),
               ],
               // The left end is round, so its fade starts a little further in.
               stops: [4 / w, 30 / w, 1 - 26 / w, 1],

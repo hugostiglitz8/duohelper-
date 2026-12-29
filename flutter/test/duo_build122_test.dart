@@ -300,35 +300,18 @@ void main() {
       expect(light(DuoLight.close), findsOneWidget);
     }
 
-    testWidgets('a swipe up from them, or the arrow, puts the toolbar away',
+    testWidgets(
+        'a swipe up from them puts the toolbar away, and there is no arrow',
         (t) async {
       await start(t);
-      final arrow = find.byIcon(Icons.keyboard_arrow_up);
       await up(t);
       expect(bar.active, true);
-      // Level with them, at the toolbar's other end.
-      final place = bar.placeWithLights(const Size(951, 669), gFFI)!;
-      final red = t.getRect(light(DuoLight.close));
-      final at = t.getRect(find.bySemanticsLabel('Smaller toolbar'));
-      expect(at.center.dy, red.center.dy);
-      expect(at.height, red.height + 16);
-      expect(at.right, closeTo(place.right, 1));
+      // the owner hated it (builds 126 to 128).
+      expect(find.byIcon(Icons.keyboard_arrow_up), findsNothing);
       await t.dragFrom(t.getCenter(light(DuoLight.full)), const Offset(4, -60));
       await t.pump();
       expect((bar.active, light(DuoLight.close).evaluate().length), (false, 0));
       expect(sent.where((m) => m['cmd'] == 'fill'), isEmpty);
-      await up(t);
-      await t.tap(arrow);
-      await t.pump();
-      expect((bar.active, light(DuoLight.close).evaluate().length), (false, 0));
-      await t.pump(const Duration(seconds: 1));
-    });
-
-    testWidgets('without the big toolbar there is no arrow', (t) async {
-      await start(t, toolbar: false);
-      await up(t);
-      expect(find.byIcon(Icons.keyboard_arrow_up), findsNothing);
-      await t.tapAt(const Offset(800, 600));
       await t.pump(const Duration(seconds: 1));
     });
 
@@ -363,38 +346,14 @@ void main() {
       await t.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('up from blue: quick for the toolbar, held for the window',
-        (t) async {
+    testWidgets('up from blue moves the window, however quick', (t) async {
       await start(t);
       await up(t);
-      Duration ms(int n) => Duration(milliseconds: n);
-      var g = await t.createGesture();
-      await g.down(t.getCenter(light(DuoLight.move)), timeStamp: ms(1000));
-      await g.moveBy(const Offset(1, -16), timeStamp: ms(1060));
-      expect((bar.active, move.moving), (true, false));
-      await g.moveBy(const Offset(1, -16), timeStamp: ms(1300));
-      await g.up(timeStamp: ms(1310));
-      await t.pump();
-      expect((bar.active, move.moving), (false, false));
-      expect(moves(), isEmpty);
-      await up(t);
-      g = await t.createGesture();
-      await g.down(t.getCenter(light(DuoLight.move)), timeStamp: ms(2000));
-      await g.moveBy(const Offset(1, -16), timeStamp: ms(2300));
+      final g = await t.startGesture(t.getCenter(light(DuoLight.move)));
+      await g.moveBy(const Offset(1, -16));
       await t.pump();
       expect((move.moving, move.carrying), (true, true));
-      await g.up(timeStamp: ms(2400));
-      move.done();
-      await t.pump(const Duration(seconds: 1));
-      // Quick, but it turns to the side: the window after all.
-      await up(t);
-      g = await t.createGesture();
-      await g.down(t.getCenter(light(DuoLight.move)), timeStamp: ms(5000));
-      await g.moveBy(const Offset(1, -16), timeStamp: ms(5060));
-      await g.moveBy(const Offset(40, 0), timeStamp: ms(5100));
-      await t.pump();
-      expect(move.carrying, true);
-      await g.up(timeStamp: ms(5200));
+      await g.up();
       move.done();
       await t.pump(const Duration(seconds: 1));
     });

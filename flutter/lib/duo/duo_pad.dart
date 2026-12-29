@@ -7,7 +7,11 @@
 //    shape the window has.
 //  - The buttons are in the middle of the side, where the hand is.
 //  - A trackpad or mouse: the pointer is the computer's only over its picture
-//    ([DuoMouseRegion]), and a real keyboard keeps iOS's from coming up.
+//    ([DuoMouseRegion]), and a real keyboard keeps iOS's from coming up, except
+//    with the Keyboard button.
+//  - iPadOS's own pointer stays visible everywhere. RustDesk's page asks for none
+//    (SystemMouseCursors.none), but Flutter's iOS side (3.24.5) has no code for
+//    cursors. If a later Flutter has it, our buttons need one of their own.
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';

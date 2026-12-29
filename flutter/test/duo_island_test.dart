@@ -25,6 +25,7 @@ import 'package:flutter_hbb/duo/duo_remote_link.dart';
 import 'package:flutter_hbb/duo/duo_scroll_button.dart';
 import 'package:flutter_hbb/duo/duo_split.dart';
 import 'package:flutter_hbb/duo/duo_status.dart';
+import 'package:flutter_hbb/duo/duo_touches.dart';
 import 'package:flutter_hbb/duo/duo_window.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -47,10 +48,12 @@ class _NoRust implements RustdeskImpl {
     if (name.contains('sessionGetToggle')) {
       return name.contains('Sync') ? false : Future.value(false);
     }
-    if (RegExp('EdgeThickness|TrackpadSpeed|sessionGetFlutterOptionInt').hasMatch(name)) {
+    if (RegExp('EdgeThickness|TrackpadSpeed|sessionGetFlutterOptionInt')
+        .hasMatch(name)) {
       return Future<int?>.value(100);
     }
-    if (name.contains('ScrollStyle')) return Future<String?>.value('scrollauto');
+    if (name.contains('ScrollStyle'))
+      return Future<String?>.value('scrollauto');
     if (name.contains('sessionGet')) return Future<String?>.value('');
     if ('${i.namedArguments[#key]}'.contains('awake')) return 'N'; // a plugin
     return name.contains('Sync') || name.contains('et') ? '' : null;
@@ -66,6 +69,7 @@ const phones = {
   'iPhone 13 mini': (Size(375, 812), (50.0, 0.0, 34.0), (50.0, 50.0, 21.0)),
   'iPhone SE': (Size(375, 667), (20.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
 };
+
 /// the owner's two, and the smallest there is.
 const iPads = {
   'iPad Pro 11': (Size(834, 1194), (24.0, 0.0, 20.0), (0.0, 0.0, 20.0)),
@@ -354,7 +358,8 @@ void main() {
     expect(move.snapped.value, false);
   });
 
-  testWidgets('a swipe down from the strip at the top, all along it', (t) async {
+  testWidgets('a swipe down from the strip at the top, all along it',
+      (t) async {
     addTearDown(t.view.reset);
     hold(t, phones['iPhone 17']!);
     duoPreviewOptions = {'offline', 'full', 'picture'};
@@ -397,7 +402,9 @@ void main() {
     await t.pump(const Duration(seconds: 8));
   });
 
-  testWidgets('an iPad: a swipe down from the very top, where iOS\'s bar would be', (t) async {
+  testWidgets(
+      'an iPad: a swipe down from the very top, where iOS\'s bar would be',
+      (t) async {
     addTearDown(t.view.reset);
     hold(t, iPads['iPad Pro 11']!);
     duoPreviewOptions = {'offline', 'full', 'picture'};
@@ -494,7 +501,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 400));
     expect(move.snapped.value, false);
     expect(find.bySemanticsLabel('Snap'), findsOneWidget);
-    // Not on the Duo, folded or not, held either way (the owner).
+    // Never on the folded Duo; unfolded it is there, either way up (the owner).
     sent.clear();
     for (final size in const [
       Size(466, 678),
@@ -506,6 +513,13 @@ void main() {
       t.view.physicalSize = size * 3;
       await t.pump(const Duration(milliseconds: 400));
       expect(lib.features, contains('snap-front'));
+      if (size.shortestSide > 600) {
+        expect(move.hasButton, true);
+        final snap = t.getRect(find.bySemanticsLabel('Snap'));
+        expect(snap.top,
+            greaterThan(t.getRect(find.bySemanticsLabel('Menus')).top));
+        continue;
+      }
       expect(move.hasButton, false);
       expect(find.bySemanticsLabel('Snap'), findsNothing);
       move.snapButton(t.state(find.byType(Overlay).first), gFFI);
@@ -513,6 +527,44 @@ void main() {
       expect(move.moving, false);
     }
     expect(sent.where((m) => m['snap'] == true), isEmpty);
+    void front(double left, double wide, String? side, bool pair) =>
+        DuoFrame.instance.handle({
+          'type': 'front-frame',
+          'n': 1,
+          'at': [left, 0.0, wide, 1.0],
+          'clear': [],
+          'can': ['close', 'min', 'full', 'resize'],
+          'dock': side,
+          'pair': pair,
+        });
+    front(0.2, 0.5, null, false);
+    // One of several windows there: nothing to come back from.
+    move.snapButton(t.state(find.byType(Overlay).first), gFFI);
+    expect((move.moving, move.snapped.value), (true, false));
+    expect(sent.last, {'cmd': 'move', 'snap': true});
+    move.done();
+    await t.pump(const Duration(milliseconds: 400));
+    // One that is alone at the right stays there: the others come up in the free
+    // half (the owner, build 128).
+    front(0.5, 0.5, 'right', false);
+    sent.clear();
+    move.snapButton(t.state(find.byType(Overlay).first), gFFI);
+    await t.pump(const Duration(milliseconds: 400));
+    expect(sent.first, {'cmd': 'move', 'begin': true});
+    expect(sent.where((m) => m['snap'] == true), isEmpty);
+    expect(DuoFrame.instance.at!.left, 0.5);
+    expect(move.beside.value?.rest, const Rect.fromLTWH(0, 0, 0.5, 1));
+    move.done();
+    await t.pump(const Duration(milliseconds: 400));
+    // Both halves taken: nothing to choose, and nothing moves.
+    front(0.5, 0.5, 'right', true);
+    sent.clear();
+    move.snapButton(t.state(find.byType(Overlay).first), gFFI);
+    await t.pump(const Duration(milliseconds: 400));
+    expect(sent.where((m) => m['snap'] == true), isEmpty);
+    expect(move.beside.value, null);
+    move.done();
+    await t.pump(const Duration(milliseconds: 400));
     hold(t, closedDuo);
     await t.pump(const Duration(milliseconds: 400));
     setDuoFullScreen(false, gFFI);
@@ -522,7 +574,8 @@ void main() {
     await t.pump(const Duration(seconds: 8));
   });
 
-  testWidgets('the scroll button: for the microphone on the Duo, above the pointer',
+  testWidgets(
+      'the scroll button: for the microphone on the Duo, above the pointer',
       (t) async {
     addTearDown(t.view.reset);
     addTearDown(DuoDesktop.reset);
@@ -638,6 +691,7 @@ void main() {
         ('scroll-side', 'side scroll picture'),
         ('scroll-keyboard', 'full scroll desktop keyboard'),
         ('pull', 'full pull'),
+        ('touches', 'full picture touches'),
         ('split', 'full split picture'),
         ('laptop', 'full laptop picture'),
         ('library', 'full library'),
@@ -675,6 +729,17 @@ void main() {
               send(PointerMoveEvent(pointer: 9, position: Offset(x, y)));
             }
             send(PointerUpEvent(pointer: 9, position: Offset(x, 330)));
+          }
+          if (options.contains('touches')) {
+            await DuoTouches.instance.setOn(true);
+            addTearDown(() => DuoTouches.instance.setOn(false));
+            await t.pump();
+            final s = t.view.physicalSize / 3;
+            for (final (i, at) in const [(0.3, 0.6), (0.5, 0.5)].indexed) {
+              t.binding.handlePointerEvent(PointerDownEvent(
+                  pointer: 20 + i,
+                  position: Offset(s.width * at.$1, s.height * at.$2)));
+            }
           }
           if (options.contains('scroll')) {
             setDuoScrollOnDuo(true);

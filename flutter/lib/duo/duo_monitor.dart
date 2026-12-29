@@ -15,6 +15,7 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
@@ -25,13 +26,17 @@ import 'package:flutter_hbb/duo/duo_assistive.dart';
 import 'package:flutter_hbb/duo/duo_gesture_engine.dart';
 import 'package:flutter_hbb/duo/duo_gestures.dart';
 import 'package:flutter_hbb/duo/duo_keyboard.dart';
+import 'package:flutter_hbb/duo/duo_laptop.dart';
 import 'package:flutter_hbb/duo/duo_landing.dart';
 import 'package:flutter_hbb/duo/duo_library.dart';
+import 'package:flutter_hbb/duo/duo_monitor_display.dart';
+import 'package:flutter_hbb/duo/duo_mouse.dart';
+import 'package:flutter_hbb/duo/duo_pad.dart';
 import 'package:flutter_hbb/duo/duo_picture.dart';
-import 'package:flutter_hbb/duo/duo_picture_pick.dart';
 import 'package:flutter_hbb/duo/duo_remote.dart';
 import 'package:flutter_hbb/duo/duo_remote_link.dart';
 import 'package:flutter_hbb/duo/duo_screen_fit.dart';
+import 'package:flutter_hbb/duo/duo_sheet.dart';
 import 'package:flutter_hbb/models/input_model.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -42,7 +47,7 @@ typedef DuoMonitorSize = ({Resolution size, bool sharp});
 bool duoSameSize(Resolution a, Resolution b) =>
     a.width == b.width && a.height == b.height;
 
-bool _same(DuoMonitorSize a, DuoMonitorSize b) =>
+bool duoSameMonitorSize(DuoMonitorSize a, DuoMonitorSize b) =>
     a.sharp == b.sharp && duoSameSize(a.size, b.size);
 
 /// The helpers make nothing longer.
@@ -98,7 +103,7 @@ List<DuoMonitorSize> duoMonitorChoices(String platform, Size pixels,
     final k = short / z.shortestSide;
     if (k > 1 || z.longestSide * k > _longest) return;
     final o = (size: _within(z.width * k, z.height * k), sharp: sharp);
-    if (!all.any((p) => _same(o, p))) all.add(o);
+    if (!all.any((p) => duoSameMonitorSize(o, p))) all.add(o);
   }
 
   if (mac && _fine(z)) {
@@ -119,6 +124,26 @@ List<DuoMonitorSize> duoMonitorChoices(String platform, Size pixels,
   return all;
 }
 
+/// Up to five of them, from the biggest text to the most room, like the row in a
+/// Mac's Displays settings. Without the ones that only save pixels.
+List<DuoMonitorSize> duoMonitorSteps(String platform, Size pixels,
+    {bool canPlain = true}) {
+  final z = _known(pixels);
+  final mac = platform == kPeerPlatformMacOS, fine = mac && _fine(z);
+  final all = [duoMonitorTarget(platform, pixels, canPlain: canPlain)];
+  for (final short in fine
+      ? const [900, 1080, 1296, 1692]
+      : const [720, 900, 1080, 1440, 1800, 2160]) {
+    final k = short / z.shortestSide;
+    if (k > 1 || z.longestSide * k > _longest) continue;
+    final size = _within(z.width * k, z.height * k);
+    if (all.any((p) => duoSameSize(p.size, size))) continue;
+    all.add((size: size, sharp: mac && (fine || k <= .5 || !canPlain)));
+  }
+  all.sort((a, b) => a.size.height - b.size.height);
+  return all.sublist(max(0, all.length - 5));
+}
+
 class DuoMonitor extends ChangeNotifier {
   static final DuoMonitor instance = DuoMonitor._();
   DuoMonitor._();
@@ -133,6 +158,9 @@ class DuoMonitor extends ChangeNotifier {
   /// iOS lists a paired mouse without passing on what it does, as long as
   /// AssistiveTouch is off (the owner's MX Master 3, 2026-12-28).
   bool assistive = false;
+
+  /// iOS sends the monitor HDR; null: it didn't say.
+  bool? hdr;
 
   /// So only one that has moved counts.
   bool mouseWorks = false;
@@ -162,6 +190,61 @@ class DuoMonitor extends ChangeNotifier {
     final c = choice;
     if (c == null) return duoMonitorTarget(platform, size!, canPlain: canPlain);
     return (size: c.size, sharp: c.sharp || _onMac && !canPlain);
+  }
+
+  /// Normal or HD for this monitor, and what the session had before it.
+  String get _pictureOption => '$_option-picture';
+  DuoPictureMode? _pictureBefore;
+  VoidCallback? _pictureWaits;
+
+  Future<void> choosePicture(DuoPictureMode m) async {
+    final p = _ffi == null ? null : DuoPictureQuality.of(_ffi!);
+    if (p == null || size == null) return;
+    if (p.mode == DuoPictureMode.hifi || m == DuoPictureMode.hifi) {
+      return p.pick(m);
+    }
+    _pictureBefore ??= p.mode;
+    bind.mainSetLocalOption(key: _pictureOption, value: m.name);
+    await p.forNow(m);
+  }
+
+  void _monitorPicture(FFI ffi) {
+    final p = DuoPictureQuality.of(ffi);
+    if (p == null) return;
+    if (_pictureWaits != null) p.changes.removeListener(_pictureWaits!);
+    _pictureWaits = null;
+    final before = _pictureBefore;
+    if (!active) {
+      _pictureBefore = null;
+      if (before != null && p.mode != DuoPictureMode.hifi) p.forNow(before);
+      return;
+    }
+    final kept = DuoPictureMode.values
+        .asNameMap()[bind.mainGetLocalOption(key: _pictureOption)];
+    if (kept == null) return;
+    Future<void> set() async {
+      if (p.mode == DuoPictureMode.hifi || p.mode == kept) return;
+      // HD asks first there (duo_picture_pick.dart).
+      if (kept == DuoPictureMode.hd &&
+          await duoMobileData().catchError((_) => false)) return;
+      if (!active || !identical(ffi, _ffi)) return;
+      _pictureBefore ??= p.mode;
+      await p.forNow(kept);
+    }
+
+    if (p.mode != null) {
+      set();
+      return;
+    }
+    // Plugged in from the start: RustDesk's own comes first.
+    void waits() {
+      p.changes.removeListener(waits);
+      _pictureWaits = null;
+      set();
+    }
+
+    _pictureWaits = waits;
+    p.changes.addListener(waits);
   }
 
   /// In the settings, kept for this monitor. Null: its own.
@@ -232,6 +315,9 @@ class DuoMonitor extends ChangeNotifier {
     _shape = null;
     size = _lastSize = null;
     choice = null;
+    hdr = null;
+    _pictureBefore = null;
+    _pictureWaits = null;
     _was = false;
     if (_enabled) _tell('enable', false);
     _enabled = false;
@@ -264,15 +350,17 @@ class DuoMonitor extends ChangeNotifier {
                 : Size((a['w'] as int).toDouble(), (a['h'] as int).toDouble()),
             mouse: a['mouse'] == true,
             keyboard: a['keyboard'] == true,
-            assistive: a['assistive'] == true);
+            assistive: a['assistive'] == true,
+            hdr: a['hdr'] as bool?);
       case 'mouse':
         mouseUsed();
-        _mouse?.move(Offset(a[0] as double, a[1] as double));
+        _mouse?.move(Offset(a[0] as double, a[1] as double), a[2] as double);
       case 'wheel':
         mouseUsed();
         _mouse?.wheel(Offset(a[0] as double, a[1] as double));
       case 'button':
         lastButton = DateTime.now();
+        clicks.value++;
         mouseUsed();
         _mouse?.button(a[0] as int, a[1] == 1);
     }
@@ -294,6 +382,12 @@ class DuoMonitor extends ChangeNotifier {
   /// Counts the mouse's moves: the phone goes dark again once it is in use.
   final lastMouse = ValueNotifier<int>(0);
   DateTime lastButton = DateTime(0);
+
+  /// Counts what its buttons do.
+  final clicks = ValueNotifier<int>(0);
+
+  /// The iPhone's Settings. Apps can't open a page of the system's own there.
+  void openSettings() => _tell('settings');
 
   @visibleForTesting
   void mouseUsed() {
@@ -338,13 +432,15 @@ class DuoMonitor extends ChangeNotifier {
       {Size? size,
       bool mouse = false,
       bool keyboard = false,
-      bool assistive = false}) {
+      bool assistive = false,
+      bool? hdr}) {
     if (_ffi == null) return;
     final other = size != this.size;
     this.size = size;
     this.mouse = mouse;
     this.keyboard = keyboard;
     this.assistive = assistive;
+    this.hdr = hdr;
     // Unplugged, AssistiveTouch goes off, and iOS goes on listing the mouse.
     if (!mouse || size == null) mouseWorks = false;
     _tellAssistive();
@@ -362,6 +458,7 @@ class DuoMonitor extends ChangeNotifier {
       ffi.inputModel.resetModifiers();
       if (active) _pointerChanged();
       if (!_sample) _again(ffi);
+      _monitorPicture(ffi);
       final helper = DuoAppsLink.instance;
       if (!active && !duoAutoFitEnabled && helper.supports('fit')) {
         helper.unfit(); // the phone itself wants no size
@@ -481,8 +578,9 @@ class DuoMonitorMouse {
     });
   }
 
-  void move(Offset by) {
-    _by += by * duoPixelsPerPoint(ffi) * DuoGestureSettings.tracking;
+  /// [ms]: how long the mouse took for it.
+  void move(Offset by, double ms) {
+    _by += DuoMouse.instance.points(by, ms) * duoPixelsPerPoint(ffi);
     if (_waiting) return;
     _waiting = true;
     _do(() {
@@ -512,8 +610,8 @@ class DuoMonitorMouse {
     if (!input.keyboardPerm || input.isViewCamera) return;
     final platform = ffi.ffiModel.pi.platform;
     // A notch is about 6: 40 points on a Mac.
-    var k = DuoGestureSettings.scrolling * 6.7;
-    if (!DuoGestureSettings.natural) k = -k;
+    var k = DuoMouse.instance.scrolling * 6.7;
+    if (!DuoMouse.instance.natural) k = -k;
     if (platform == kPeerPlatformWindows) k *= 2.5;
     if (platform == kPeerPlatformLinux) k *= 0.06;
     _rolled += by * k;
@@ -569,7 +667,7 @@ class DuoMonitorLink extends DuoRemoteLink {
   @override
   void toggleMic() => DuoAppsLink.instance.toggleMic();
   @override
-  Widget settings() => DuoMonitorSettings(ffi: ffi);
+  Widget bar({required bool small}) => DuoMonitorBar(ffi: ffi, small: small);
 
   @override
   void type(String text) {
@@ -584,55 +682,6 @@ class DuoMonitorLink extends DuoRemoteLink {
           ffi, switch (c) { '\n' => 'VK_RETURN', ' ' => 'VK_SPACE', _ => c });
     }
   }
-}
-
-/// The size of the desktop on the monitor.
-class DuoMonitorResolution extends StatelessWidget {
-  final FFI ffi;
-  const DuoMonitorResolution({super.key, required this.ffi});
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: DuoMonitor.instance,
-        builder: (_, __) {
-          final m = DuoMonitor.instance, helper = DuoAppsLink.instance;
-          final platform = ffi.ffiModel.pi.platform;
-          if (m.size == null ||
-              !helper.supports('fit') && platform != kPeerPlatformMacOS) {
-            return const SizedBox.shrink();
-          }
-          final plain = helper.supports('monitor');
-          final all = duoMonitorChoices(platform, m.size!, canPlain: plain);
-          final now = m.wanted(platform, canPlain: plain);
-          if (!all.any((o) => _same(o, now)))
-            all.add(now); // set on the computer
-          final fine = duoIsMac(ffi) && _fine(_known(m.size!));
-          String name(DuoMonitorSize o) => '${o.size.width} × ${o.size.height}'
-              '${fine && !o.sharp ? ', less sharp but faster' : !fine && o.sharp ? ', sharp' : ''}';
-          return Column(mainAxisSize: MainAxisSize.min, children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 16, 20, 4),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                    'Resolution. A smaller one makes everything bigger.',
-                    style: TextStyle(color: Colors.white54, fontSize: 15)),
-              ),
-            ),
-            for (final (i, o) in all.indexed)
-              ListTile(
-                dense: true,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-                title: Text(i == 0 ? 'Best (${name(o)})' : name(o),
-                    style: const TextStyle(color: Colors.white, fontSize: 17)),
-                trailing: _same(o, now)
-                    ? const Icon(Icons.check, color: Color(0xFF0A84FF))
-                    : null,
-                onTap: () => m.choose(i == 0 ? null : o),
-              ),
-          ]);
-        },
-      );
 }
 
 Widget _note(String text) => Padding(
@@ -707,78 +756,96 @@ class _MouseButton extends StatelessWidget {
       );
 }
 
-/// How the computer looks on the monitor (the owner, 2026-12-28): from the dark
-/// page, and in the remote's settings.
-class DuoMonitorSettings extends StatelessWidget {
-  final FFI ffi;
-  const DuoMonitorSettings({super.key, required this.ffi});
+/// What a mouse needs, below its settings.
+class DuoMonitorMouseMore extends StatelessWidget {
+  const DuoMonitorMouseMore({super.key});
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: DuoMonitor.instance,
         builder: (_, __) {
-          final m = DuoMonitor.instance, picture = DuoPictureQuality.of(ffi);
-          final z = m.size;
+          final m = DuoMonitor.instance;
           return Column(mainAxisSize: MainAxisSize.min, children: [
-            if (z != null)
-              _note('Your monitor: ${z.width.round()} × ${z.height.round()}'),
-            DuoMonitorResolution(ffi: ffi),
-            if (picture != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-                child: ListenableBuilder(
-                  listenable: picture.changes,
-                  builder: (_, __) => DuoPicturePick(
-                    // HiFi has things to ask, like its PIN: not from here.
-                    picks: [
-                      for (final p in DuoPictureMode.picks)
-                        if (p != DuoPictureMode.hifi || picture.mode == p) p
-                    ],
-                    mode: picture.mode,
-                    onPick: picture.pick,
-                  ),
+            if (!m.mouseWorks && !m.assistive && !duoOnPad) ...[
+              _note(_assistiveHelp),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: EdgeInsets.only(left: 12),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [_MouseButton(), _AssistiveButton()]),
                 ),
               ),
-            _note('Colors look wrong? In the iPhone\'s Settings app, open '
-                'Display & Brightness, tap your monitor and pick SDR.'),
-            if (duoIsMac(ffi) && m.keyboard)
-              _note('iOS keeps ⌘Tab and ⌘Space for itself. Press ⌥Tab and '
-                  '⌥Space instead, and the Mac gets ⌘Tab and ⌘Space.'),
-            if (!m.mouseWorks && !m.assistive) ...[
-              _note(_assistiveHelp),
-              const Padding(
-                  padding: EdgeInsets.only(left: 12), child: _MouseButton()),
-              const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                      padding: EdgeInsets.only(left: 12),
-                      child: _AssistiveButton())),
             ],
             DuoAssistiveSwitch(settings: m.openAssistive),
-            const SizedBox(height: 12),
           ]);
         },
       );
 }
 
-Future<void> showDuoMonitorSettings(BuildContext context, FFI ffi) =>
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF1C1C1E),
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (context) => ConstrainedBox(
-        constraints:
-            BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.9),
-        child: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: DuoMonitorSettings(ffi: ffi),
-          ),
+/// The two that are always at hand while a monitor is plugged in (the owner,
+/// 2026-12-28): above the trackpad, and on the dark page.
+class DuoMonitorBar extends StatelessWidget {
+  final FFI ffi;
+
+  /// Only the icons, where there is no room.
+  final bool small;
+  const DuoMonitorBar({super.key, required this.ffi, this.small = false});
+
+  void _open(BuildContext context, String title, Widget child) {
+    // With AssistiveTouch a click of the mouse is a tap here too.
+    if (DateTime.now().difference(DuoMonitor.instance.lastButton) <
+        const Duration(milliseconds: 500)) return;
+    showDuoSheet(context, title, child);
+  }
+
+  Widget _button(IconData icon, String label, VoidCallback onTap) => Semantics(
+        label: '$label settings',
+        button: true,
+        excludeSemantics: true,
+        child: TextButton(
+          style: TextButton.styleFrom(
+              foregroundColor: Colors.white,
+              backgroundColor: kDuoKeyColor,
+              padding: EdgeInsets.zero,
+              minimumSize: Size(small ? 52 : 0, small ? 44 : 56),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(small ? 9 : 14))),
+          onPressed: onTap,
+          child: small
+              ? Icon(icon, size: 21)
+              : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Icon(icon, size: 24),
+                  const SizedBox(width: 9),
+                  Flexible(
+                      child: Text(label,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 17, fontWeight: FontWeight.w600))),
+                ]),
         ),
-      ),
-    );
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final display = _button(Icons.desktop_windows_outlined, 'Display',
+        () => _open(context, 'Display', DuoMonitorDisplay(ffi: ffi)));
+    final mouse = _button(
+        Icons.mouse_outlined,
+        'Mouse',
+        () => _open(context, 'Mouse',
+            const DuoMouseSettings(more: DuoMonitorMouseMore())));
+    return Row(
+        mainAxisSize: small ? MainAxisSize.min : MainAxisSize.max,
+        children: [
+          small ? display : Expanded(child: display),
+          SizedBox(width: small ? 5 : 8),
+          small ? mouse : Expanded(child: mouse),
+        ]);
+  }
+}
 
 // ---------------------------------------------------------------- the keyboard
 
@@ -928,13 +995,40 @@ class _DuoMonitorPhoneState extends State<DuoMonitorPhone> {
 
   /// With AssistiveTouch a click is also a touch on the phone, wherever its own
   /// pointer is: on the remote's keys, say. While the mouse is in use they get
-  /// none. The first touch that isn't a click only ends that.
+  /// none, but for the two buttons above the trackpad. The first touch that
+  /// isn't a click only ends that.
   bool _byMouse = false;
   bool _hint = true;
 
   bool get _clicked =>
       DateTime.now().difference(_monitor.lastButton) <
       const Duration(milliseconds: 500);
+
+  /// Touches that have just begun. One that turns out to be a click is taken
+  /// back, wherever it went: in the settings it would pick something, or close
+  /// them. The mouse's own word comes just before the touch or just after it.
+  final _new = <int, DateTime>{};
+  static const _together = Duration(milliseconds: 200);
+
+  void _pointer(PointerEvent e) {
+    if (e is PointerUpEvent || e is PointerCancelEvent) _new.remove(e.pointer);
+    if (e is! PointerDownEvent) return;
+    final now = DateTime.now();
+    if (now.difference(_monitor.lastButton) < _together) {
+      GestureBinding.instance.cancelPointer(e.pointer);
+    } else {
+      _new[e.pointer] = now;
+    }
+  }
+
+  void _clickedNow() {
+    final now = DateTime.now();
+    for (final p in [..._new.keys]) {
+      if (now.difference(_new[p]!) < _together) {
+        GestureBinding.instance.cancelPointer(p);
+      }
+    }
+  }
 
   void _touch() {
     _touched = DateTime.now();
@@ -950,12 +1044,16 @@ class _DuoMonitorPhoneState extends State<DuoMonitorPhone> {
     super.initState();
     _monitor.addListener(_changed);
     _monitor.lastMouse.addListener(_mouseMoved);
+    _monitor.clicks.addListener(_clickedNow);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
   }
 
   @override
   void dispose() {
     _monitor.removeListener(_changed);
     _monitor.lastMouse.removeListener(_mouseMoved);
+    _monitor.clicks.removeListener(_clickedNow);
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointer);
     _link.dispose();
     super.dispose();
   }
@@ -1005,18 +1103,11 @@ class _DuoMonitorPhoneState extends State<DuoMonitorPhone> {
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Colors.white38, fontSize: 17)),
               const SizedBox(height: 28),
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                    foregroundColor: Colors.white70,
-                    backgroundColor: const Color(0xFF1C1C1E),
-                    minimumSize: const Size(0, 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 20)),
-                icon: const Icon(Icons.tune),
-                label: const Text('Display settings',
-                    style: TextStyle(fontSize: 17)),
-                onPressed: () {
-                  if (!_clicked) showDuoMonitorSettings(context, widget.ffi);
-                },
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: DuoMonitorBar(ffi: widget.ffi)),
               ),
             ]),
           ),
@@ -1028,14 +1119,13 @@ class _DuoMonitorPhoneState extends State<DuoMonitorPhone> {
       onPointerDown: (_) => _touch(),
       onPointerMove: (_) => _touched = DateTime.now(),
       child: Stack(children: [
-        Positioned.fill(
-            child: AbsorbPointer(
-                absorbing: _byMouse, child: DuoRemotePage(link: _link))),
-        if (silent && !_monitor.assistive && _hint)
+        Positioned.fill(child: DuoRemotePage(link: _link, shut: _byMouse)),
+        if (silent && !_monitor.assistive && !duoOnPad && _hint)
           Positioned(
             left: 20,
             right: 20,
-            top: MediaQueryData.fromView(View.of(context)).viewPadding.top + 64,
+            top:
+                MediaQueryData.fromView(View.of(context)).viewPadding.top + 120,
             child: _mouseHint(),
           ),
       ]),

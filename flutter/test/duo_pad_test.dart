@@ -6,6 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/duo/duo_display_size.dart';
 import 'package:flutter_hbb/duo/duo_island.dart';
+import 'package:flutter_hbb/duo/duo_assistive.dart';
+import 'package:flutter_hbb/duo/duo_keyboard.dart';
+import 'package:flutter_hbb/duo/duo_keypad.dart';
+import 'package:flutter_hbb/duo/duo_monitor.dart';
+import 'package:flutter_hbb/duo/duo_monitor_display.dart';
+import 'package:flutter_hbb/duo/duo_mouse.dart';
 import 'package:flutter_hbb/duo/duo_pad.dart';
 import 'package:flutter_hbb/duo/duo_rail.dart';
 import 'package:flutter_hbb/duo/duo_status.dart';
@@ -17,14 +23,21 @@ import 'package:get/get.dart';
 
 class _NoRust implements RustdeskImpl {
   @override
-  dynamic noSuchMethod(Invocation i) => '';
+  dynamic noSuchMethod(Invocation i) {
+    final name = '${i.memberName}';
+    if (name.contains('translate')) return '${i.namedArguments[#name]}';
+    if (name.contains('"is')) return false;
+    if (name.contains('SetLocalOption')) return Future<void>.value();
+    if ('${i.namedArguments[#key]}'.contains('awake')) return 'N'; // a plugin
+    return name.contains('Sync') || name.contains('et') ? '' : null;
+  }
 }
 
 /// What the computer would get.
 class _Computer implements InputModel {
   final got = <String>[];
-  void _add(String what, PointerEvent e) =>
-      got.add('$what ${e.localPosition.dx.round()},${e.localPosition.dy.round()}');
+  void _add(String what, PointerEvent e) => got
+      .add('$what ${e.localPosition.dx.round()},${e.localPosition.dy.round()}');
 
   @override
   bool get isViewOnly => false;
@@ -45,9 +58,10 @@ class _Computer implements InputModel {
 }
 
 void main() {
-  setUpAll(() {
+  setUpAll(() async {
     platformFFI.setBindingForTesting(_NoRust());
     isTest = true;
+    await initGlobalFFI();
   });
   tearDown(() => duoPadForTest = null);
 
@@ -166,5 +180,64 @@ void main() {
     await t.tapAt(const Offset(805, 131));
     expect(computer.got.first, 'touch down 805,131');
     await mouse.removePointer();
+  });
+
+  testWidgets('a real keyboard: only the Keyboard button brings up iOS\'s',
+      (t) async {
+    duoPadForTest = true;
+    final m = DuoMonitor.instance..preview(gFFI);
+    var opened = 0;
+    final was = (DuoKeyboardHooks.open, DuoKeyboardHooks.isOpen);
+    DuoKeyboardHooks.open = () => opened++;
+    DuoKeyboardHooks.isOpen = () => false;
+    addTearDown(() {
+      m.stop(gFFI);
+      DuoKeyboardHooks.open = was.$1;
+      DuoKeyboardHooks.isOpen = was.$2;
+    });
+    duoOpenKeyboard();
+    expect(opened, 1);
+    m.changed(keyboard: true);
+    duoOpenKeyboard(); // as after a click in a text box
+    expect(opened, 1);
+    await t.pumpWidget(MaterialApp(
+        home: Center(
+            child: DuoKeyboardButton(
+                up: false, toggle: () => DuoKeyboardHooks.open?.call()))));
+    await t.tap(find.byType(DuoKeyboardButton));
+    await t.pump();
+    expect(opened, 2);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a monitor: nothing about AssistiveTouch', (t) async {
+    screen(t, pads[0]);
+    final m = DuoMonitor.instance..preview(gFFI);
+    addTearDown(() => m.stop(gFFI));
+    for (final pad in [false, true]) {
+      duoPadForTest = pad;
+      final some = pad ? findsNothing : findsWidgets;
+      expect(DuoAssistive.instance.offered, !pad);
+      m.changed(size: const Size(3840, 2160), mouse: true);
+      await t.pumpWidget(MaterialApp(
+          key: ValueKey('phone $pad'),
+          home: DuoMonitorPhone(ffi: gFFI, typed: () {})));
+      await t.pump();
+      expect(find.textContaining('AssistiveTouch'), some);
+      await t.pumpWidget(MaterialApp(
+          key: ValueKey('settings $pad'),
+          home: Material(
+              child: SingleChildScrollView(
+                  child: Column(children: [
+            DuoMonitorDisplay(ffi: gFFI),
+            const DuoMouseSettings(more: DuoMonitorMouseMore()),
+          ])))));
+      await t.pump();
+      expect(find.textContaining('AssistiveTouch'), some);
+      expect(find.textContaining(pad ? 'the iPad\'s' : 'the iPhone\'s'),
+          findsOneWidget);
+    }
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
   });
 }

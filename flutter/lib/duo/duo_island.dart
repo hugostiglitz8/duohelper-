@@ -22,6 +22,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_hbb/common.dart' show isIOS;
 import 'package:flutter_hbb/duo/duo_pad.dart';
 import 'package:flutter_hbb/duo/duo_rail.dart' show duoIsOpenSize;
+import 'package:flutter_hbb/duo/duo_touches.dart';
 
 /// A regular iPhone, by its shape: they are 1.77 to 2.17 times as long as wide,
 /// the closed Duo is 1.45 (466x678), and it is also that with the island's room
@@ -142,6 +143,7 @@ mixin DuoIslandBinding on WidgetsBinding {
 
   @override
   void handlePointerEvent(PointerEvent event) {
+    DuoTouches.instance.saw(event); // only looks
     final views = platformDispatcher.views;
     final room = views.isEmpty ? EdgeInsets.zero : _room(views.first);
     if (room == EdgeInsets.zero) {
@@ -283,7 +285,7 @@ class _IslandScreenState extends State<_IslandScreen>
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<bool>(
         valueListenable: _on,
-        child: widget.child,
+        child: DuoTouchCircles(child: widget.child),
         builder: (context, _, child) {
           final d = MediaQuery.of(context), room = _room(View.of(context));
           // The same widgets either way, so that the app doesn't start over.

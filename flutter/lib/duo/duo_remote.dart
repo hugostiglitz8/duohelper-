@@ -34,7 +34,9 @@ import 'package:flutter_hbb/duo/duo_pad.dart';
 import 'package:flutter_hbb/duo/duo_preview.dart' show duoPreviewOptions;
 import 'package:flutter_hbb/duo/duo_rail.dart';
 import 'package:flutter_hbb/duo/duo_remote_link.dart';
+import 'package:flutter_hbb/duo/duo_sheet.dart';
 import 'package:flutter_hbb/duo/duo_status.dart';
+import 'package:flutter_hbb/duo/duo_touches.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 
@@ -78,13 +80,54 @@ class DuoRemoteConnectButton extends StatelessWidget {
   const DuoRemoteConnectButton({super.key, required this.id});
 
   @override
-  Widget build(BuildContext context) => IconButton(
-        tooltip: 'Use this ${duoOnPad ? 'iPad' : 'phone'} as a remote',
-        icon: const DuoSvgIcon(DuoSvg.trackpad,
-            width: 30, color: MyTheme.darkGray),
-        onPressed: () => duoOpenRemote(context, id()),
-      );
+  Widget build(BuildContext context) {
+    final beside = duoClockOverArrow(MediaQuery.of(context));
+    final remote = IconButton(
+      tooltip: 'Use this ${duoOnPad ? 'iPad' : 'phone'} as a remote',
+      // Beside the second arrow both are narrow, 76 points for the two: with the X
+      // showing an ID of 9 digits fits, of one with 10 the first is cut by a third
+      // while typing (6 points, measured on RustDesk's page). Narrower ones would
+      // be easy to miss, right beside the X.
+      padding: beside ? EdgeInsets.zero : null,
+      constraints: beside ? _narrow(36) : null,
+      style: beside ? _tight : null,
+      icon:
+          const DuoSvgIcon(DuoSvg.trackpad, width: 30, color: MyTheme.darkGray),
+      onPressed: () => duoOpenRemote(context, id()),
+    );
+    if (!beside) return remote;
+    // RustDesk's own arrow comes right after this one, under the clock.
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      remote,
+      IconButton(
+        tooltip: translate('Connect'),
+        padding: EdgeInsets.zero,
+        constraints: _narrow(40),
+        style: _tight,
+        icon:
+            const Icon(Icons.arrow_forward, color: MyTheme.darkGray, size: 34),
+        onPressed: () => connect(context, id()),
+      ),
+    ]);
+  }
+
+  static BoxConstraints _narrow(double width) =>
+      BoxConstraints.tightFor(width: width, height: 60);
+  static const _tight =
+      ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap);
 }
+
+/// The Duo's clock and Wi-Fi hang down at the right edge, over the end of the
+/// first screen's "Remote ID" row. iOS keeps that column free (84 points folded);
+/// RustDesk's page doesn't. It is never wider than 600 points and in the middle
+/// (kMobilePageConstraints), so unfolded on its side the arrow is clear of it.
+/// Folded on its side the column is free for the camera, which is at the bottom:
+/// nothing covers the arrow (seen in the simulator with 128, two arrows then).
+bool duoClockOverArrow(MediaQueryData mq) =>
+    !duoOnPad &&
+    !duoRegularPhone(mq.size) &&
+    mq.size.height > mq.size.width &&
+    mq.viewPadding.right > 40 + max(0.0, (mq.size.width - 600) / 2);
 
 /// From a session: the same computer, signed in with the session's own token.
 Future<void> duoSwitchToRemote() async {
@@ -106,7 +149,11 @@ class DuoRemotePage extends StatefulWidget {
 
   /// UI preview: comes up with this one.
   final DuoRemotePanel? panel;
-  const DuoRemotePage({super.key, required this.link, this.panel});
+
+  /// Touches do nothing for now, but for [DuoRemoteLink.bar].
+  final bool shut;
+  const DuoRemotePage(
+      {super.key, required this.link, this.panel, this.shut = false});
 
   @override
   State<DuoRemotePage> createState() => _DuoRemotePageState();
@@ -306,9 +353,15 @@ class _DuoRemotePageState extends State<DuoRemotePage>
     final low = mq.size.height < 700 || duoHalfFolded;
     final bars = _bars(
         short: tight || (_panel != null && low), one: wide && beside == 0);
+    final small = tight || duoHalfFolded;
+    final bar = small ? null : link.bar(small: false);
     final head = typing && !_open || tight && _panel != null
         ? SizedBox(height: max(view.viewPadding.top, 6))
-        : _head(view.viewPadding.top);
+        : Column(mainAxisSize: MainAxisSize.min, children: [
+            _head(view.viewPadding.top, small ? link.bar(small: true) : null),
+            if (bar != null)
+              Padding(padding: const EdgeInsets.only(bottom: _gap), child: bar),
+          ]);
 
     final Widget body;
     if (fold != null) {
@@ -320,7 +373,7 @@ class _DuoRemotePageState extends State<DuoRemotePage>
         SizedBox(height: fold.bottom - fold.top),
         ...bars,
         if (_panel == DuoRemotePanel.laptop)
-          SizedBox(height: 236, child: DuoLaptopKeyboard(ffi: gFFI)),
+          SizedBox(height: 236, child: _shut(DuoLaptopKeyboard(ffi: gFFI))),
         if (_panel == DuoRemotePanel.laptop) const SizedBox(height: _gap),
         Expanded(
           child: LayoutBuilder(
@@ -341,7 +394,7 @@ class _DuoRemotePageState extends State<DuoRemotePage>
               height: below,
               child: Padding(
                   padding: EdgeInsets.only(bottom: edge),
-                  child: DuoLaptopKeyboard(ffi: gFFI)))
+                  child: _shut(DuoLaptopKeyboard(ffi: gFFI))))
         else
           SizedBox(height: below),
       ]);
@@ -365,7 +418,7 @@ class _DuoRemotePageState extends State<DuoRemotePage>
                   : 0,
               right: beside > 0 ? view.viewPadding.right : 0,
               bottom: 0,
-              child: DuoKeypadLayer(ffi: gFFI, sink: _low)),
+              child: _shut(DuoKeypadLayer(ffi: gFFI, sink: _low))),
         ]),
       ),
     );
@@ -391,32 +444,36 @@ class _DuoRemotePageState extends State<DuoRemotePage>
         ),
       );
 
-  Widget _head(double top) => Padding(
+  Widget _shut(Widget child) =>
+      AbsorbPointer(absorbing: widget.shut, child: child);
+
+  Widget _head(double top, Widget? bar) => Padding(
         padding: EdgeInsets.only(top: max(top, 6), bottom: _gap),
         child: SizedBox(
           height: _row,
           child: Row(children: [
-            _RemoteKey(
+            _shut(_RemoteKey(
                 label: 'Disconnect',
                 icon: const Icon(Icons.close),
                 width: 52,
-                onTap: closeConnection),
+                onTap: closeConnection)),
             Expanded(
               child: ListenableBuilder(
                 listenable: Listenable.merge([link, gFFI.ffiModel]),
                 builder: (_, __) => _Name(link: link),
               ),
             ),
-            _RemoteKey(
+            if (bar != null) ...[bar, const SizedBox(width: 5)],
+            _shut(_RemoteKey(
                 label: 'Remote settings',
                 icon: const Icon(Icons.tune),
                 width: 52,
-                onTap: () => _settings()),
+                onTap: () => _settings())),
           ]),
         ),
       );
 
-  Widget _pad(DuoGestureSink sink) => ClipRRect(
+  Widget _pad(DuoGestureSink sink) => _shut(ClipRRect(
         borderRadius: BorderRadius.circular(18),
         child: Container(
           width: double.infinity,
@@ -435,7 +492,7 @@ class _DuoRemotePageState extends State<DuoRemotePage>
                   listenable: link, builder: (_, __) => _Problem(link: link)),
           ]),
         ),
-      );
+      ));
 
   List<Widget> _tools() => [
         _RemoteKey(
@@ -538,7 +595,7 @@ class _DuoRemotePageState extends State<DuoRemotePage>
             ),
         ];
 
-  Widget _line(List<Widget> keys) => Padding(
+  Widget _line(List<Widget> keys) => _shut(Padding(
         padding: const EdgeInsets.only(bottom: _gap),
         child: SizedBox(
           height: _row - 2,
@@ -549,18 +606,14 @@ class _DuoRemotePageState extends State<DuoRemotePage>
             ]
           ]),
         ),
-      );
+      ));
 
   Future<void> _settings() async {
     if (_panel == DuoRemotePanel.iPhone) _show(null);
-    await showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF1C1C1E),
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (_) => _RemoteSettings(
-          more: link.settings(),
+    await showDuoSheet(
+      context,
+      link.isMonitor ? 'Trackpad' : 'Remote',
+      _RemoteSettings(
           desktop: link.directPort != null || link.isMonitor
               ? null
               : () async {
@@ -752,8 +805,7 @@ class _RemoteKeyState extends State<_RemoteKey> {
 
 class _RemoteSettings extends StatefulWidget {
   final VoidCallback? desktop;
-  final Widget? more;
-  const _RemoteSettings({required this.desktop, this.more});
+  const _RemoteSettings({required this.desktop});
 
   @override
   State<_RemoteSettings> createState() => _RemoteSettingsState();
@@ -767,32 +819,28 @@ class _RemoteSettingsState extends State<_RemoteSettings> {
           setState(() => set(((v * 20).round() + n).clamp(4, 80) / 20)));
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            _speed('Pointer speed', DuoGestureSettings.tracking,
-                (v) => DuoGestureSettings.tracking = v),
-            _speed('Scrolling speed', DuoGestureSettings.scrolling,
-                (v) => DuoGestureSettings.scrolling = v),
-            SwitchListTile.adaptive(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-              title: const Text('Natural scrolling',
-                  style: TextStyle(color: Colors.white, fontSize: 17)),
-              value: DuoGestureSettings.natural,
-              onChanged: (v) => setState(() => DuoGestureSettings.natural = v),
-            ),
-            if (widget.more != null) widget.more!,
-            if (widget.desktop != null)
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-                leading:
-                    const Icon(Icons.desktop_mac_outlined, color: Colors.white),
-                title: const Text('Switch to Remote Desktop',
-                    style: TextStyle(color: Colors.white, fontSize: 17)),
-                onTap: widget.desktop,
-              ),
-          ]),
+  Widget build(BuildContext context) =>
+      Column(mainAxisSize: MainAxisSize.min, children: [
+        _speed('Pointer speed', DuoGestureSettings.tracking,
+            (v) => DuoGestureSettings.tracking = v),
+        _speed('Scrolling speed', DuoGestureSettings.scrolling,
+            (v) => DuoGestureSettings.scrolling = v),
+        SwitchListTile.adaptive(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+          title: const Text('Natural scrolling',
+              style: TextStyle(color: Colors.white, fontSize: 17)),
+          value: DuoGestureSettings.natural,
+          onChanged: (v) => setState(() => DuoGestureSettings.natural = v),
         ),
-      );
+        const DuoShowTouchesSwitch(),
+        if (widget.desktop != null)
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+            leading:
+                const Icon(Icons.desktop_mac_outlined, color: Colors.white),
+            title: const Text('Switch to Remote Desktop',
+                style: TextStyle(color: Colors.white, fontSize: 17)),
+            onTap: widget.desktop,
+          ),
+      ]);
 }
