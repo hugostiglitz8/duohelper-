@@ -24,6 +24,8 @@ mod taskbar;
 mod toolbar;
 #[path = "windows/touch.rs"]
 mod touch;
+#[path = "windows/tray.rs"]
+mod tray;
 
 use crate::desk::Desk;
 use crate::remote::Act;
@@ -520,7 +522,11 @@ impl Host for Windows {
     /// Not if the monitor is another program's: DuoDesk for Mac asks for its own
     /// size as soon as it can, and the monitor would lose the one it was given.
     fn fits_computers(&mut self) -> bool {
-        screens::ours()
+        screens::ours() || screens::virtual_ones_rest()
+    }
+
+    fn devices(&mut self, names: Vec<String>) {
+        tray::devices(names);
     }
 
     fn follow(&mut self, p: Posture) {
@@ -1153,6 +1159,8 @@ mod screens {
         /// The scaling this monitor had, in Windows' steps.
         scale: Option<i32>,
         before: Layout,
+        /// Was one of the virtual monitors on?
+        virtual_on: bool,
     }
     static FITTED: Mutex<Option<Fitted>> = Mutex::new(None);
 
@@ -1192,12 +1200,31 @@ mod screens {
         std::env::current_exe().is_ok_and(|e| e.with_file_name("our-monitor").exists())
     }
 
+    /// None of the virtual monitors is on, or was before the visit that is going
+    /// on: then no other program needs one, and a computer may borrow it too.
+    pub fn virtual_ones_rest() -> bool {
+        if let Some(f) = FITTED.lock().unwrap().as_ref() {
+            return !f.virtual_on;
+        }
+        query(QDC_ONLY_ACTIVE_PATHS).is_ok_and(|(on, _)| !on.iter().any(is_virtual))
+    }
+
     /// The desktop as it was, to compare and to go back to.
     struct Layout {
         paths: Vec<Path>,
         modes: Vec<Mode>,
         /// For each path.
         screens: Vec<Screen>,
+        /// All that are plugged in, on or off.
+        there: Vec<String>,
+    }
+
+    fn plugged_in() -> Result<Vec<String>, String> {
+        let all = query(QDC_ALL_PATHS)?.0;
+        let mut v: Vec<String> = all.iter().filter(|p| p.targetInfo.targetAvailable.as_bool()).map(|p| device(p).0).collect();
+        v.sort();
+        v.dedup();
+        Ok(v)
     }
 
     #[derive(Clone, Debug, PartialEq)]
@@ -1227,7 +1254,7 @@ mod screens {
                     }
                 })
                 .collect();
-            Ok(Layout { paths, modes, screens })
+            Ok(Layout { paths, modes, screens, there: plugged_in()? })
         }
 
         /// The same monitors in the same places, whatever their scaling.
@@ -1244,7 +1271,11 @@ mod screens {
         /// know, such as a refresh rate that was never saved.
         fn bring_back(&self) -> Result<(), String> {
             let now = Layout::now()?;
-            if !self.same_places(&now) {
+            if now.there != self.there {
+                // Ours would switch the new one off. Windows has a layout for each
+                // set of monitors.
+                eprintln!("duohelper: a monitor came or went meanwhile, so Windows' own layout stays");
+            } else if !self.same_places(&now) {
                 eprintln!("duohelper: Windows' layout {:?} isn't the one from before {:?}", now.screens, self.screens);
                 // A driver that restarted has new numbers.
                 let all = query(QDC_ALL_PATHS)?.0;
@@ -1391,7 +1422,8 @@ mod screens {
             let device = device(&phone_screen()?).0;
             let before = Layout::now()?;
             eprintln!("duohelper: the phone gets {device}; before: {:?}", before.screens);
-            let f = Fitted { device, scale: None, before };
+            let virtual_on = before.paths.iter().any(is_virtual);
+            let f = Fitted { device, scale: None, before, virtual_on };
             write_note(&f);
             *FITTED.lock().unwrap() = Some(f);
         }

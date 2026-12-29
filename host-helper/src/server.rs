@@ -278,6 +278,8 @@ pub trait Host {
     fn fits_computers(&mut self) -> bool {
         true
     }
+    /// Who is connected, by name. Told twice a second.
+    fn devices(&mut self, _: Vec<String>) {}
     /// Told twice a second while a phone is there, and once when it has left.
     fn follow(&mut self, _: Posture) {}
     /// Every window, the one used last first. The rest down to `picture` is only
@@ -1052,6 +1054,11 @@ impl<H: Host> Server<H> {
             self.host.microphone(false);
         }
         self.follow();
+        let here = self.clients.values().filter(|c| !c.taken);
+        let mut here: Vec<_> = here.map(|c| c.device.as_ref().map_or("A device".into(), |d| d.name.clone())).collect();
+        here.sort();
+        here.dedup();
+        self.host.devices(here);
         if self.clients.is_empty() {
             return;
         }
@@ -1060,7 +1067,7 @@ impl<H: Host> Server<H> {
             self.host.typing(json!({"cmd": "watch"}), Box::new(|_| {}));
         }
         let locked = self.clients.values().any(|c| c.remote) && self.host.locked();
-        let computers = features.contains(&"fit") && self.host.fits_computers();
+        let computers = features.contains(&"fit") && self.clients.values().any(|c| c.monitor) && self.host.fits_computers();
         let apps = if features.contains(&"apps") { self.host.apps() } else { None };
         let taskbar = if features.contains(&"pinned") { self.host.taskbar() } else { None };
         let front = apps.as_ref().map(|a| a.front.clone()).unwrap_or_default();

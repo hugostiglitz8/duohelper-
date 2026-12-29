@@ -101,6 +101,9 @@ jobs:
           & "$env:ProgramFiles\DuoHelper\duohelper.exe" --check | Write-Host
       - name: The dock and the toolbars
         run: python windows/taskbar.py
+      - name: The icon by the clock
+        if: success() || failure()
+        run: python windows/tray.py
       - name: Real touches
         if: success() || failure()
         run: python windows/touch.py
