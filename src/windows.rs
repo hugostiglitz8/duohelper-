@@ -289,6 +289,9 @@ impl Windows {
                         continue;
                     }
                     all_there = false;
+                    if round > 1 {
+                        eprintln!("duohelper: {} moved by itself, put back once more", app_id(h).unwrap_or_default());
+                    }
                     p.flags |= WPF_ASYNCWINDOWPLACEMENT; // the app may be stuck
                     if p.showCmd != SW_SHOWMAXIMIZED.0 as u32 {
                         p.showCmd = SW_SHOWNOACTIVATE.0 as u32;
