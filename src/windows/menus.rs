@@ -477,6 +477,16 @@ impl WindowsMenus {
     }
 }
 
+/// The window in front. The taskbar keeps the front after something it opened, then it's the first window behind it.
+fn app_in_front() -> Option<HWND> {
+    let h = unsafe { GetForegroundWindow() };
+    let shell = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "TopLevelWindowForOverflowXamlIsland", "ControlCenterWindow"];
+    if !h.is_invalid() && !shell.contains(&&class_name(h)[..]) {
+        return Some(h);
+    }
+    alt_tab_windows().into_iter().find(|&h| !unsafe { IsIconic(h) }.as_bool())
+}
+
 impl Menus for WindowsMenus {
     type Id = Id;
 
@@ -624,7 +634,7 @@ impl Menus for WindowsMenus {
         let word = |b: TrayButton| (b.class, b.name.split_whitespace().next().unwrap_or("").to_string());
         let mut all = self.tray_buttons();
         if all.is_empty() && self.system.is_empty() {
-            self.from = Some(number(unsafe { GetForegroundWindow() }));
+            self.from = app_in_front().map(number);
             all = self.tray_shown();
             self.shut();
         }
@@ -654,7 +664,7 @@ impl Menus for WindowsMenus {
 
     fn click(&mut self, icon: &Row<Id>, right: bool) -> (bool, Rows) {
         let before = self.all_open();
-        self.from = Some(number(unsafe { GetForegroundWindow() }));
+        self.from = app_in_front().map(number);
         let ok = match &icon.id {
             Id::Icon(s) => self.click_icon(s, right),
             Id::System(class, first) => {

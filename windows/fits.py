@@ -67,6 +67,7 @@ def icons():
         check("a tap on Windows' own", p.ask("extra", app=sound["app"], n=0)["ok"], True); time.sleep(1)
         look("fits-tray-volume"); print("   in front:", front())
         u.keybd_event(27, 0, 0, 0); u.keybd_event(27, 0, 2, 0); time.sleep(1)
+        print("   then:", front())
     if mixer:
         s = time.time(); m = p.ask("extra", app=mixer["app"], n=0); time.sleep(.5)
         print(f"   {time.time() - s:.2f} s", m, told().split("\n"), front(), "was", was)
