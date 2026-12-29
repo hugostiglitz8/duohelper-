@@ -147,7 +147,13 @@ fn program(pid: u32) -> Option<String> {
 
 /// Those of the apps, from left to right.
 pub fn apps() -> Vec<Icon<Id>> {
+    // Where they were last time: asking all the windows takes a while.
+    static LAST: Mutex<Vec<(String, Spot)>> = Mutex::new(vec![]);
+    let start = Instant::now();
     let owners = owners();
+    let since = start.elapsed();
+    let mut last = std::mem::take(&mut *LAST.lock().unwrap());
+    let mut asked = 0;
     let mut out: Vec<(Spot, Icon<Id>)> = vec![];
     for k in known() {
         let spot = |h: Option<&HWND>| Spot { window: h.map_or(0, |h| number(*h)), number: k.number, guid: k.guid };
@@ -155,7 +161,8 @@ pub fn apps() -> Vec<Icon<Id>> {
             Some(spot(None)).filter(|s| place(s).is_some())
         } else {
             let own = owners.get(&k.exe.to_lowercase()).map_or(&[][..], |v| v);
-            own.iter().take(400).map(|h| spot(Some(h))).find(|s| place(s).is_some())
+            let was = last.iter().find(|l| l.0 == k.key).map(|l| l.1.clone()).filter(|s| own.contains(&window(s.window)) && place(s).is_some());
+            was.or_else(|| own.iter().take(400).map(|h| spot(Some(h))).inspect(|_| asked += 1).find(|s| place(s).is_some()))
         };
         // The same one can be in the list twice.
         let Some(s) = found.filter(|s| !out.iter().any(|(o, _)| o == s)) else { continue };
@@ -163,6 +170,11 @@ pub fn apps() -> Vec<Icon<Id>> {
         let name = if name.is_empty() { app_name(&k.exe) } else { name };
         let row = Row { id: Id::Icon(s.clone()), title: name.clone(), key: String::new(), tick: false, on: true, sub: false };
         out.push((s, Icon { app: k.key, name, program: k.exe, png: k.png, size: (24.0, 24.0), row }));
+    }
+    last = out.iter().map(|(s, i)| (i.app.clone(), s.clone())).collect();
+    *LAST.lock().unwrap() = last;
+    if start.elapsed() > Duration::from_millis(1500) {
+        eprintln!("duohelper: {} icons by the clock took {:?}, {since:?} for the windows, {asked} asked", out.len(), start.elapsed());
     }
     out.into_iter().map(|(_, i)| i).collect()
 }

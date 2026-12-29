@@ -623,7 +623,7 @@ impl Mover {
         let to = |part: f64, now: i32, size: i32, from: i32, span: i32| {
             // Partly off the screen the other way: that is where it starts from.
             let (least, most) = ((from + span - size).min(now), from.max(now));
-            if size > span { (from + (part * f64::from(span)).round() as i32).clamp(least, most) } else { now }
+            if f64::from(size) > f64::from(span) * 1.004 { (from + (part * f64::from(span)).round() as i32).clamp(least, most) } else { now }
         };
         let at = Rect { x: to(x, r.x, r.w, s.x, s.w), y: to(y, r.y, r.h, s.y, s.h), ..r };
         if at != r {

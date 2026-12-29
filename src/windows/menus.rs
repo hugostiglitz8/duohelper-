@@ -217,20 +217,55 @@ impl WindowsMenus {
 
     /// The menus open now, each in a window of its own, the newest first.
     fn all_open(&self) -> Vec<Control> {
+        self.open_now().into_iter().map(|m| m.0).collect()
+    }
+
+    /// With what is in them.
+    fn open_now(&self) -> Vec<(Control, Rows)> {
         let front = unsafe { GetForegroundWindow() };
-        let mut out: Vec<Control> = vec![];
+        let mut out: Vec<(Control, Rows)> = vec![];
         for h in desk::all() {
             if ["Shell_TrayWnd", "Progman", "WorkerW", "DuoHelperOutline"].contains(&class_name(h).as_str())
                 || unsafe { in_alt_tab(h) } || !desk::pops_up(h, front) {
                 continue;
             }
             let Ok(el) = (unsafe { self.uia.ElementFromHandle(h) }) else { continue };
-            if self.rows(&el).iter().any(|r| !r.title.is_empty()) {
-                out.extend(self.fields.control(el));
+            let rows = self.rows(&el);
+            if rows.iter().any(|r| !r.title.is_empty()) {
+                out.extend(self.fields.control(el).map(|c| (c, rows)));
             }
         }
-        out.extend(self.focused_menu().filter(|m| !out.contains(m) && out.is_empty()));
+        if out.is_empty() {
+            out.extend(self.focused_menu().map(|m| {
+                let rows = self.rows(&m.el);
+                (m, rows)
+            }));
+        }
         out
+    }
+
+    /// Its own menu is open.
+    fn expanded(el: &IUIAutomationElement) -> bool {
+        let state = unsafe { el.GetCurrentPropertyValue(UIA_ExpandCollapseExpandCollapseStatePropertyId) };
+        state.is_ok_and(|s| i32::try_from(&s).unwrap_or(-1) == ExpandCollapseState_Expanded.0)
+    }
+
+    /// The menu that opened from this row. It lies on top of the one with the row.
+    /// It may have been open before: the pointer rests on the row. And Windows
+    /// takes the same window again for the next one. `was`: one that was there
+    /// before counts too, else it may be the last row's, which is about to go.
+    fn from_row(&self, c: &Control, before: &[(Control, Rows)], was: bool) -> Option<Rows> {
+        let titles = |r: &Rows| r.iter().map(|r| r.title.clone()).collect::<Vec<_>>();
+        let has = |r: &Rows| r.iter().any(|r| matches!(&r.id, Id::Ui(o) if o == c));
+        let mut now = self.open_now();
+        if let Some(i) = now.iter().position(|m| has(&m.1)) {
+            now.truncate(i);
+        }
+        let open = was && Self::expanded(&c.el);
+        let i = now.iter().position(|(m, rows)| {
+            open || before.iter().find(|b| b.0 == *m).is_none_or(|b| titles(&b.1) != titles(rows))
+        })?;
+        Some(now.swap_remove(i).1)
     }
 
     /// Some apps draw theirs in their own window.
@@ -429,19 +464,25 @@ impl Menus for WindowsMenus {
             Id::Own(..) | Id::Icon(_) | Id::Line => return None,
             Id::Ui(c) => c,
         };
-        let before = self.all_open();
+        let before = self.open_now();
+        if Self::expanded(&c.el) {
+            if let Some(rows) = self.from_row(c, &before, true) {
+                self.open = true;
+                return Some((rows, true));
+            }
+        }
         if !self.expand(&c.el) {
+            eprintln!("duohelper: a menu in a menu can't be opened");
             return None;
         }
-        let end = Instant::now() + Duration::from_millis(1500);
+        // In a menu it can take a while: Windows looks for the apps that open a file.
+        let start = Instant::now();
+        let end = start + Duration::from_millis(if before.is_empty() { 1500 } else { 4000 });
         while Instant::now() < end {
             std::thread::sleep(Duration::from_millis(30));
-            if let Some(new) = self.all_open().into_iter().find(|m| !before.contains(m)) {
-                let rows = self.rows(&new.el);
-                if !rows.is_empty() {
-                    self.open = true;
-                    return Some((rows, true));
-                }
+            if let Some(rows) = self.from_row(c, &before, start.elapsed() > Duration::from_millis(900)) {
+                self.open = true;
+                return Some((rows, true));
             }
             // Or below the row itself.
             let rows = self.rows(&c.el);
@@ -449,6 +490,11 @@ impl Menus for WindowsMenus {
                 self.open = true;
                 return Some((rows, true));
             }
+        }
+        if !before.is_empty() {
+            let now: Vec<_> = self.open_now().iter().map(|m| m.1.len()).collect();
+            eprintln!("duohelper: no menu came from a row in a menu; open: {now:?}, before: {}, expanded: {}", before.len(), Self::expanded(&c.el));
+            return None;
         }
         // It opened something else. Next time it is a row to choose instead.
         self.others.insert((self.program(), row.title.clone()));

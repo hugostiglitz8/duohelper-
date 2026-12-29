@@ -62,7 +62,7 @@ keep = PROC(proc)
 c = Class(proc=keep, inst=k.GetModuleHandleW(None), back=g.CreateSolidBrush(0x806040), name="TestMixer")
 u.RegisterClassW(ctypes.byref(c))
 if what == "wide":
-    h = u.CreateWindowExW(0, "TestMixer", "Test Mixer", 0x96020000, 20, 60, 1025, 620, None, None, None, None)
+    h = u.CreateWindowExW(0, "TestMixer", "Test Mixer", 0x96020000, 20, 60, 1425, 620, None, None, None, None)
 else:
     h = u.CreateWindowExW(0, "TestMixer", "Test Tray", 0, 0, 0, 10, 10, None, None, None, None)
     n = Nid(size=ctypes.sizeof(Nid), h=h, id=5, flags=7, msg=0x8001, icon=u.LoadIconW(None, 32516), tip="Test mixer: 70 %")

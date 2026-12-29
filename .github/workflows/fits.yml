@@ -1,0 +1,42 @@
+name: Fits
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq mingw-w64
+          rustup target add x86_64-pc-windows-gnu x86_64-unknown-linux-musl
+      - run: ./package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DuoHelper
+          path: |
+            dist/DuoHelper-Windows.zip
+            dist/DuoHelper-Linux.tar.gz
+
+  windows:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: DuoHelper
+      - name: Install everything
+        shell: powershell
+        run: |
+          Expand-Archive DuoHelper-Windows.zip .
+          .\DuoHelper-Windows\install.ps1
+          Start-Sleep 3
+          & "$env:ProgramFiles\DuoHelper\duohelper.exe" --check | Write-Host
+      - run: python windows/fits.py
