@@ -1060,7 +1060,7 @@ impl<H: Host> Server<H> {
             self.host.typing(json!({"cmd": "watch"}), Box::new(|_| {}));
         }
         let locked = self.clients.values().any(|c| c.remote) && self.host.locked();
-        let computers = features.contains(&"fit") && self.host.fits_computers();
+        let computers = features.contains(&"fit") && self.clients.values().any(|c| c.monitor) && self.host.fits_computers();
         let apps = if features.contains(&"apps") { self.host.apps() } else { None };
         let taskbar = if features.contains(&"pinned") { self.host.taskbar() } else { None };
         let front = apps.as_ref().map(|a| a.front.clone()).unwrap_or_default();
