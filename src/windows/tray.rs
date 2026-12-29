@@ -103,7 +103,7 @@ fn show(h: HWND) {
 }
 
 /// Is the taskbar light? Windows' own default is.
-fn light() -> bool {
+pub fn light() -> bool {
     let (mut v, mut n) = (1u32, 4u32);
     let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
     let out = Some((&mut v as *mut u32).cast());

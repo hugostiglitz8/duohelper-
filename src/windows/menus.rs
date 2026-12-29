@@ -17,6 +17,8 @@ pub enum Id {
     Ui(Control),
     /// What any window can do.
     Own(i64, Own),
+    /// One by the clock.
+    Icon(extras::Spot),
     Line,
 }
 
@@ -42,6 +44,16 @@ fn comma(id: &str) -> bool {
 }
 
 type Rows = Vec<Row<Id>>;
+
+struct TrayButton {
+    /// An app's; else one of Windows' own.
+    app: bool,
+    /// The one that shows those that are hidden.
+    arrow: bool,
+    name: String,
+    class: String,
+    el: IUIAutomationElement,
+}
 
 pub struct WindowsMenus {
     uia: IUIAutomation,
@@ -302,6 +314,85 @@ impl WindowsMenus {
         buttons.into_iter().map(|(_, r)| r).collect()
     }
 
+    /// Those at the right end of the taskbar.
+    fn tray_buttons(&self) -> Vec<TrayButton> {
+        let all = || unsafe {
+            let bar = self.uia.ElementFromHandle(taskbar()?.hWnd).ok()?;
+            let id = |v: &str| self.uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(windows::core::BSTR::from(v)));
+            let either = self.uia.CreateOrCondition(&id("SystemTrayIcon").ok()?, &id("NotifyItemIcon").ok()?).ok()?;
+            let all = bar.FindAll(TreeScope_Descendants, &either).ok()?;
+            let one = |i| {
+                let el = all.GetElement(i).ok()?;
+                let class = el.CurrentClassName().ok()?.to_string();
+                let app = el.CurrentAutomationId().ok()? == "NotifyItemIcon";
+                Some(TrayButton { app, arrow: !app && class == "SystemTray.NormalButton", name: el.CurrentName().ok()?.to_string(), class, el })
+            };
+            Some((0..all.Length().ok()?).filter_map(one).filter(|b| b.class != "SystemTray.ShowDesktopButton").collect())
+        };
+        all().unwrap_or_default()
+    }
+
+    fn click_icon(&self, s: &extras::Spot, right: bool) -> bool {
+        let Some(mut at) = extras::place(s) else { return false };
+        let arrow = self.tray_buttons().into_iter().find(|b| b.arrow);
+        let of_arrow = arrow.as_ref().and_then(|a| unsafe { a.el.CurrentBoundingRectangle() }.ok());
+        let hidden = |r: &RECT| of_arrow.is_some_and(|a| ((r.left + r.right) / 2 - (a.left + a.right) / 2).abs() < 4 && (r.top - a.top).abs() < 4);
+        if hidden(&at) {
+            if extras::flyout().is_none() && !arrow.is_some_and(|a| self.act(&a.el)) {
+                return false;
+            }
+            let end = Instant::now() + Duration::from_millis(2000);
+            while hidden(&at) {
+                if Instant::now() > end {
+                    eprintln!("duohelper: the icons behind the arrow don't show");
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(40));
+                at = extras::place(s).unwrap_or(at);
+            }
+            // It slides in.
+            std::thread::sleep(Duration::from_millis(200));
+            at = extras::place(s).unwrap_or(at);
+        }
+        let p = POINT { x: (at.left + at.right) / 2, y: (at.top + at.bottom) / 2 };
+        let mut el = unsafe { self.uia.ElementFromPoint(p) }.ok();
+        // The picture in it, maybe.
+        for _ in 0..3 {
+            let Some(e) = &el else { break };
+            if unsafe { e.CurrentAutomationId() }.is_ok_and(|i| i == "NotifyItemIcon") {
+                return if right { self.right_click(e) } else { self.act(e) };
+            }
+            el = unsafe { self.uia.ControlViewWalker().and_then(|w| w.GetParentElement(e)) }.ok();
+        }
+        eprintln!("duohelper: no icon at {}, {}", p.x, p.y);
+        false
+    }
+
+    /// With the pointer, which goes back to where it was.
+    fn right_click(&self, el: &IUIAutomationElement) -> bool {
+        unsafe {
+            let Ok(r) = el.CurrentBoundingRectangle() else { return false };
+            let mut was = POINT::default();
+            let _ = GetCursorPos(&mut was);
+            if SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2).is_err() {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(60));
+            let button = |f| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } };
+            send(&[button(MOUSEEVENTF_RIGHTDOWN), button(MOUSEEVENTF_RIGHTUP)]);
+            std::thread::sleep(Duration::from_millis(250));
+            let _ = SetCursorPos(was.x, was.y);
+            true
+        }
+    }
+
+    /// Closes what is behind the arrow, if that is still open.
+    fn shut(&self) {
+        if extras::flyout().is_some_and(|h| unsafe { GetForegroundWindow() } == h) {
+            self.escape();
+        }
+    }
+
     fn program(&self) -> String {
         app_id(unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) }).unwrap_or_default()
     }
@@ -335,7 +426,7 @@ impl Menus for WindowsMenus {
                 }
                 return Some((rows, false));
             }
-            Id::Own(..) | Id::Line => return None,
+            Id::Own(..) | Id::Icon(_) | Id::Line => return None,
             Id::Ui(c) => c,
         };
         let before = self.all_open();
@@ -401,6 +492,7 @@ impl Menus for WindowsMenus {
                     Own::All => false,
                 }
             },
+            Id::Icon(_) => self.click(row, false).0,
             Id::Line => false,
         }
     }
@@ -417,6 +509,7 @@ impl Menus for WindowsMenus {
             self.escape();
             std::thread::sleep(Duration::from_millis(120));
         }
+        self.shut();
     }
 
     fn bar(&mut self, pid: Option<i64>) -> Option<(i64, String, Rows)> {
@@ -439,9 +532,52 @@ impl Menus for WindowsMenus {
         Some((process(h), name, rows))
     }
 
-    /// Not yet: the dock button brings the taskbar, which has them.
     fn icons(&mut self) -> Option<Vec<Icon<Id>>> {
-        None
+        let mut out = extras::apps();
+        for b in self.tray_buttons().into_iter().filter(|b| !b.app && !b.arrow) {
+            // The first word says what it is, in Windows' language; the class
+            // helps where that isn't English.
+            let first = b.name.split_whitespace().next().unwrap_or("");
+            let sign = match (first, &b.class[..]) {
+                ("Volume", _) => 0xE767,
+                ("Network", _) | (_, "SystemTray.AccentButton") => 0xE701,
+                ("Clock", _) | (_, "SystemTray.OmniButtonLeft") => 0xE823,
+                ("Battery" | "Power", _) => 0xE83F,
+                ("Notifications", _) => 0xEA8F,
+                _ => 0xE712,
+            };
+            let Some(c) = self.fields.control(b.el) else { continue };
+            let name = b.name.lines().next().unwrap_or("").to_string();
+            let row = Row { id: Id::Ui(c), title: name.clone(), key: String::new(), tick: false, on: true, sub: false };
+            out.push(Icon { app: format!("{} {first}", b.class), name, program: String::new(), png: extras::sign(sign), size: (24.0, 24.0), row });
+        }
+        Some(out)
+    }
+
+    fn click(&mut self, icon: &Row<Id>, right: bool) -> (bool, Rows) {
+        let before = self.all_open();
+        let ok = match &icon.id {
+            Id::Icon(s) => self.click_icon(s, right),
+            Id::Ui(c) => if right { self.right_click(&c.el) } else { self.act(&c.el) },
+            _ => false,
+        };
+        if !ok {
+            self.shut();
+            return (false, vec![]);
+        }
+        let end = Instant::now() + Duration::from_millis(if right { 1500 } else { 700 });
+        while Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(40));
+            if let Some(new) = self.all_open().into_iter().find(|m| !before.contains(m)) {
+                let rows = self.rows(&new.el);
+                if !rows.is_empty() {
+                    self.open = true;
+                    return (true, rows);
+                }
+            }
+        }
+        self.shut();
+        (true, vec![])
     }
 }
 

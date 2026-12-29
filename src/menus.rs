@@ -56,6 +56,11 @@ pub trait Menus {
     fn close(&mut self);
     /// The menus of an app, or of the one in front: its process, name and menus.
     fn bar(&mut self, pid: Option<i64>) -> Option<(i64, String, Vec<Row<Self::Id>>)>;
+    /// Clicks an icon, and says whether that worked and what is in the menu that
+    /// opened, if it did.
+    fn click(&mut self, icon: &Row<Self::Id>, _right: bool) -> (bool, Vec<Row<Self::Id>>) {
+        (self.press(icon), vec![])
+    }
     /// From left to right.
     fn icons(&mut self) -> Option<Vec<Icon<Self::Id>>>;
 }
@@ -65,7 +70,7 @@ pub fn reader<M: Menus>(menus: impl FnOnce() -> Option<M> + Send + 'static) -> S
     let (tx, rx) = channel::<(Value, OnAnswer)>();
     std::thread::spawn(move || {
         let Some(m) = menus() else { return };
-        let mut r = Reader { m, context: HashMap::new(), titles: HashMap::new(), rx, next: VecDeque::new() };
+        let mut r = Reader { m, context: HashMap::new(), icon: None, titles: HashMap::new(), rx, next: VecDeque::new() };
         while let Some((ask, answer)) = r.next.pop_front().or_else(|| r.rx.recv().ok()) {
             answer(r.handle(&ask));
         }
@@ -77,6 +82,8 @@ struct Reader<M: Menus> {
     m: M,
     /// What the phone was shown of the menu that is open, by path.
     context: HashMap<Vec<usize>, Vec<Row<M::Id>>>,
+    /// The menu that an icon by the clock opened, with the icon's id and program.
+    icon: Option<(String, String, Vec<Row<M::Id>>)>,
     /// And the titles of the front app's.
     titles: HashMap<Vec<usize>, String>,
     rx: Receiver<(Value, OnAnswer)>,
@@ -159,12 +166,47 @@ impl<M: Menus> Reader<M> {
                 }).collect();
                 json!({"type": "extras", "ok": ok, "items": items})
             }
+            Some("extra") if ask["close"] == true => {
+                if self.icon.take().is_some() {
+                    self.m.close();
+                }
+                Value::Null
+            }
+            // In the menu that the click opened.
+            Some("extra") if title.is_some() && self.icon.as_ref().is_some_and(|i| ask["app"] == i.0[..]) => {
+                let Some((_, program, mut rows)) = self.icon.take() else { return Value::Null };
+                let ok = at.split_last().filter(|_| !cuts_off(&program, at[0])).is_some_and(|(last, before)| {
+                    for i in before {
+                        let Some((inside, _)) = rows.get(*i).and_then(|r| self.m.inside(r)) else { return false };
+                        rows = inside;
+                    }
+                    let row = rows.get(*last).filter(|r| Some(&r.title[..]) == title && r.on && !r.sub);
+                    row.is_some_and(|r| self.m.press(r))
+                });
+                if !ok {
+                    self.m.close();
+                }
+                json!({"type": "pressed", "ok": ok})
+            }
             Some("extra") => {
+                self.icon = None;
                 let icon = self.m.icons().and_then(|all| all.into_iter().find(|i| ask["app"] == i.app[..]));
                 let (Some(path), Some(title)) = (path, title) else {
                     // Whatever it opens shows on the screen.
-                    let ok = icon.is_some_and(|i| self.m.press(&i.row));
-                    return json!({"type": "extra", "app": ask["app"], "n": ask["n"], "ok": ok});
+                    let mut v = json!({"type": "extra", "app": ask["app"], "n": ask["n"], "ok": false});
+                    let Some(icon) = icon else { return v };
+                    let (ok, rows) = self.m.click(&icon.row, ask["right"] == true);
+                    v["ok"] = ok.into();
+                    if rows.iter().any(|r| !r.title.is_empty()) {
+                        let mut menu = list(&rows);
+                        for m in menu.iter_mut().filter(|m| m["sub"] == true).take(4) {
+                            let row = &rows[m["i"].as_u64().unwrap_or(0) as usize];
+                            m["items"] = list(&self.m.inside(row).unwrap_or_default().0).into();
+                        }
+                        v["menu"] = safe(&icon.program, menu);
+                        self.icon = Some((icon.app, icon.program, rows));
+                    }
+                    return v;
                 };
                 let ok = icon.zip(path.split_last()).is_some_and(|(icon, (last, before))| {
                     if cuts_off(&icon.program, path[0]) {
@@ -343,7 +385,7 @@ mod tests {
 
     fn reader(m: Fake) -> (Reader<Fake>, Sender<(Value, OnAnswer)>) {
         let (tx, rx) = channel();
-        (Reader { m, context: HashMap::new(), titles: HashMap::new(), rx, next: VecDeque::new() }, tx)
+        (Reader { m, context: HashMap::new(), icon: None, titles: HashMap::new(), rx, next: VecDeque::new() }, tx)
     }
 
     #[test]

@@ -613,13 +613,33 @@ impl Mover {
         }
     }
 
+    /// One that is bigger than the screen is pulled along, its corner to `x`, `y` in
+    /// parts of the screen: only where it doesn't fit, and without a gap at an edge.
+    pub fn pan(&self, desk: &mut dyn Desk, front: i64, x: f64, y: f64) {
+        let Some(room) = desk.room() else { return };
+        let Some(w) = room.windows.iter().find(|w| w.n == front && !w.full) else { return };
+        let (s, r) = (room.screen, w.rect);
+        let to = |part: f64, now: i32, size: i32, from: i32, span: i32| {
+            // Partly off the screen the other way: that is where it starts from.
+            let (least, most) = ((from + span - size).min(now), from.max(now));
+            if size > span { (from + (part * f64::from(span)).round() as i32).clamp(least, most) } else { now }
+        };
+        let at = Rect { x: to(x, r.x, r.w, s.x, s.w), y: to(y, r.y, r.h, s.y, s.h), ..r };
+        if at != r {
+            desk.place(w.n, at);
+        }
+    }
+
     /// The front window, if it doesn't fill the screen, and what is around it.
     pub fn frame(&self, room: &Room, front: i64, k: i32) -> Value {
         let s = room.screen;
-        let w = room.windows.first().filter(|w| w.n == front && !w.full);
-        let Some(w) = w else { return json!({"type": "front-frame", "n": 0}) };
-        let clear: Vec<_> = std::iter::once(w.rect).chain(room.popups.iter().copied().take(12)).map(|r| r.part(s)).collect();
-        let behind = room.windows[1..].iter().any(|o| o.rect.w >= 200 * k && o.rect.h >= 150 * k && o.rect.shared(s) > 0);
+        // Others can lie on top of it: those that always do.
+        let i = room.windows.iter().position(|w| w.n == front && !w.full);
+        let Some(i) = i else { return json!({"type": "front-frame", "n": 0}) };
+        let w = &room.windows[i];
+        let above = room.windows[..i].iter().map(|w| w.rect);
+        let clear: Vec<_> = std::iter::once(w.rect).chain(above).chain(room.popups.iter().copied()).take(13).map(|r| r.part(s)).collect();
+        let behind = room.windows[i + 1..].iter().any(|o| o.rect.w >= 200 * k && o.rect.h >= 150 * k && o.rect.shared(s) > 0);
         let mut can = vec!["close", "min"];
         if w.sizes {
             can.extend(["full", "resize"]);

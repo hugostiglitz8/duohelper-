@@ -44,6 +44,7 @@
 //!                    {"cmd":"move","x":10,"y":-5,"finger":[0.2,0.4]}  this far from where it began
 //!                    {"cmd":"move","drop":true}     let go; "end":true: and done; "snap":true: the front one to a half;
 //!                      "fill":12  this one beside the snapped one, "fillApp":".."  or this app's
+//!                    {"cmd":"pan","x":-0.2,"y":0}  a window bigger than the screen: its corner to there, in parts of the screen
 //!                    {"cmd":"context"}             a right click was just sent: what is in its menu? With "path": a menu in it,
 //!                                                   with "path" and "title": choose that one; "close":true  never mind
 //!                    {"cmd":"menu","path":[2]}     what is in the front app's menus, see menus.rs; "pid":1  in that app's
@@ -56,7 +57,8 @@
 //!                    {"cmd":"toolbar","watch":true}  where is the front window's toolbar? Told when that changes, see toolbar.rs
 //!                    {"cmd":"toolbar"}             what is in it; with "id", "i" and "title": press that one
 //!                    {"cmd":"extras"}              the icons by the clock, with their menus
-//!                    {"cmd":"extra","app":"<id>","n":0}  click one; with "path" and "title": an item in its menu
+//!                    {"cmd":"extra","app":"<id>","n":0}  click one; with "path" and "title": an item in its menu;
+//!                                                   "right":true  a right click; "close":true  never mind the menu
 //!   helper -> phone  {"type":"hello","features":["apps","library","fill","dock","dock-while","focus","fit","unfolded"]}
 //!                    {"type":"taken","by":"iPhone"}  another device took over
 //!                    {"type":"apps","front":"<id>","apps":[{"id":..,"name":..}]}
@@ -82,7 +84,8 @@
 //!                    {"type":"pressed","ok":true}  whether the item was still there
 //!                    {"type":"extras","ok":true,"items":[{"app":"<id>","n":0,"name":"..","png":"..","w":24,"h":24,"menu":[..]}]}
 //!                                                   "menu" has "items" where one opens another
-//!                    {"type":"extra","app":"<id>","n":0,"ok":true}
+//!                    {"type":"extra","app":"<id>","n":0,"ok":true}  with "menu":[..]  if the click opened one
+//!                    {"type":"look","dark":true}   how the taskbar is
 //!                    {"type":"pinned","apps":[{"id":..,"name":..}]}  from left to right, open ones by their id in "apps"
 //!                    {"type":"pinned-icon","id":"<id>","png":"<base64>"}  of one that isn't open
 //!                    {"type":"toolbar-at","n":12,"at":[..],"read":true,"skip":[[..]],"count":9}  no "at": there is none
@@ -290,6 +293,10 @@ pub trait Host {
     fn front(&mut self) -> Option<Front> {
         None
     }
+    /// Is the taskbar dark? Asked twice a second.
+    fn dark(&mut self) -> Option<bool> {
+        None
+    }
     /// To the front, also if it is minimized.
     fn show_window(&mut self, _: i64) {}
     fn close_window(&mut self, _: i64) {}
@@ -370,6 +377,7 @@ struct Client {
     taken: bool,
     /// None: it hasn't said yet, or is too old to.
     unfolded: Option<bool>,
+    dark: Option<bool>,
 }
 
 impl Client {
@@ -558,7 +566,7 @@ impl<H: Host> Server<H> {
                     locked: None,
                     monitor: hello["monitor"] == true,
                     taken: false,
-                    unfolded: None,
+                    unfolded: None, dark: None,
                 };
                 self.takes_turn(&mut c, hello["takes"] == true);
                 self.clients.insert(id, c);
@@ -873,6 +881,14 @@ impl<H: Host> Server<H> {
                 }
                 None
             }
+            Some("pan") => {
+                let front = self.host.front().unwrap_or_default().n;
+                let (Some(x), Some(y)) = (v["x"].as_f64(), v["y"].as_f64()) else { return };
+                if let Some((desk, _)) = self.host.desk() {
+                    self.mover.pan(desk, front, x, y);
+                }
+                None
+            }
             Some("close") => {
                 let front = |s: &mut Self| s.host.front().unwrap_or_default().n;
                 let n = v["n"].as_i64().unwrap_or_else(|| front(self));
@@ -1066,6 +1082,7 @@ impl<H: Host> Server<H> {
         if features.contains(&"enter") {
             self.host.typing(json!({"cmd": "watch"}), Box::new(|_| {}));
         }
+        let dark = self.host.dark();
         let locked = self.clients.values().any(|c| c.remote) && self.host.locked();
         let computers = features.contains(&"fit") && self.clients.values().any(|c| c.monitor) && self.host.fits_computers();
         let apps = if features.contains(&"apps") { self.host.apps() } else { None };
@@ -1105,6 +1122,10 @@ impl<H: Host> Server<H> {
             if c.remote && c.locked != Some(locked) {
                 c.locked = Some(locked);
                 c.send(json!({"type": "locked", "locked": locked}));
+            }
+            if c.is_phone() && dark.is_some() && c.dark != dark {
+                c.dark = dark;
+                c.send(json!({"type": "look", "dark": dark}));
             }
             // After the apps, which say what it is called.
             let front = front.as_ref().filter(|f| c.is_phone() && **f != c.front).cloned();

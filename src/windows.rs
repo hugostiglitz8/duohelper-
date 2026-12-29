@@ -12,6 +12,8 @@
 
 #[path = "windows/desk.rs"]
 mod desk;
+#[path = "windows/extras.rs"]
+mod extras;
 #[path = "windows/fields.rs"]
 mod fields;
 #[path = "windows/menus.rs"]
@@ -293,12 +295,19 @@ impl Windows {
         // they go back.
         let (mine, from, input) = (HOMING.fetch_add(1, Ordering::SeqCst) + 1, Instant::now(), last_input());
         std::thread::spawn(move || {
+            let mut tries: HashMap<i64, u8> = HashMap::new();
             while from.elapsed() < Duration::from_secs(12) {
                 std::thread::sleep(Duration::from_millis(400));
                 if HOMING.load(Ordering::SeqCst) != mine || last_input() != input {
                     return;
                 }
-                let moved: Vec<_> = homes.iter().filter(|(n, p)| strayed(*n, p)).collect();
+                // Some take another place than they are given: those stay there.
+                let mut again = |n: i64| {
+                    let t = tries.entry(n).or_default();
+                    *t += 1;
+                    *t <= 4
+                };
+                let moved: Vec<_> = homes.iter().filter(|(n, p)| strayed(*n, p) && again(*n)).collect();
                 if !moved.is_empty() {
                     eprintln!("duohelper: Windows moved {} windows after {:?}, they go back", moved.len(), from.elapsed());
                     moved.into_iter().for_each(|&(n, p)| put_back(n, p));
@@ -338,7 +347,7 @@ fn put_back(n: i64, mut p: WINDOWPLACEMENT) {
 impl Host for Windows {
     fn features(&mut self) -> Vec<&'static str> {
         let mut f = vec!["apps", "library", "fill", "unfolded", "quit", "windows", "front-windows", "minimize", "desktop", "desktop-shot",
-            "frame", "move", "move-full", "resize", "split", "split-apps", "snap-front", "remote"];
+            "frame", "pan", "move", "move-full", "resize", "split", "split-apps", "snap-front", "remote"];
         if taskbar().is_some() {
             f.extend(["dock", "dock-while", "pinned"]);
         }
@@ -347,6 +356,9 @@ impl Host for Windows {
         }
         if self.uia.is_some() {
             f.extend(["focus", "enter", "escape", "caret", "arrows", "text", "context", "menus", "toolbar"]);
+            if extras::usable() {
+                f.push("tray");
+            }
         }
         if screens::phone_screen().is_ok() {
             f.push("fit");
@@ -574,8 +586,12 @@ impl Host for Windows {
                 self.used.retain(|&u| u != h && IsWindow(Some(u)).as_bool());
                 self.used.insert(0, h);
             }
-            Some(Front { app: app_id(h)?, n: number(h), free: !IsZoomed(h).as_bool() })
+            Some(Front { app: app_id(h)?, n: number(h), free: !desk::full(h) })
         }
+    }
+
+    fn dark(&mut self) -> Option<bool> {
+        Some(!tray::light())
     }
 
     fn show_window(&mut self, n: i64) {
@@ -1071,11 +1087,15 @@ fn icon(id: &str, side: i32) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
             }
         }
     }
+    to_png(&px, w, h)
+}
+
+fn to_png(px: &[u8], w: u32, h: u32) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut out = Vec::new();
     let mut e = png::Encoder::new(&mut out, w, h);
     e.set_color(png::ColorType::Rgba);
     e.set_depth(png::BitDepth::Eight);
-    e.write_header()?.write_image_data(&px)?;
+    e.write_header()?.write_image_data(px)?;
     Ok(out)
 }
 

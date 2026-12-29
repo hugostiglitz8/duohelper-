@@ -27,6 +27,20 @@ pub fn main_screen() -> (HMONITOR, MONITORINFO) {
     }
 }
 
+/// Maximized, and really as big as that. Some only take one size.
+fn fills(h: HWND, r: Rect, m: &MONITORINFO) -> bool {
+    let (room, all) = (rect(m.rcWork), rect(m.rcMonitor));
+    let most = |size: i32, room: i32, all: i32| size >= room * 9 / 10 && size <= all + 40;
+    unsafe { IsZoomed(h) }.as_bool() && most(r.w, room.w, all.w) && most(r.h, room.h, all.h)
+}
+
+/// The same for the window in front.
+pub fn full(h: HWND) -> bool {
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let there = unsafe { GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m) }.as_bool();
+    boxes(h).filter(|_| there).map_or(unsafe { IsZoomed(h) }.as_bool(), |b| fills(h, rect(b.1), &m))
+}
+
 /// Pixels to a point there.
 pub fn scale(screen: HMONITOR) -> f64 {
     let (mut x, mut y) = (96, 96);
@@ -96,9 +110,11 @@ impl Desk for Windows {
             let style = WINDOW_STYLE(unsafe { GetWindowLongPtrW(h, GWL_STYLE) } as u32);
             let r = rect(seen);
             // A game or a video over everything, too.
-            let full = unsafe { IsZoomed(h) }.as_bool() || r == place;
+            let full = r == place || fills(h, r, &m);
             let sizes = style.contains(WS_THICKFRAME);
-            windows.push(Win { n: number(h), rect: r, full, moves: sizes || style.contains(WS_CAPTION), sizes });
+            // Those that draw all of it themselves, but not a game.
+            let moves = sizes || style.contains(WS_CAPTION) || style.contains(WS_MINIMIZEBOX);
+            windows.push(Win { n: number(h), rect: r, full, moves, sizes });
         }
         Some(Room { screen: place, area: rect(m.rcWork), windows, popups })
     }
