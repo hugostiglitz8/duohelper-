@@ -10,17 +10,22 @@ jobs:
   make:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions: { contents: write, actions: read }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
-        with: { name: DuoDesk-Windows, path: app, run-id: 52398416172, github-token: '${{ github.token }}' }
+        with: { name: DuoDesk-Windows, path: app, run-id: 52442873419, github-token: '${{ github.token }}' }
       - run: |
           sudo apt-get update -q && sudo apt-get install -yq nsis mingw-w64
           rustup target add x86_64-pc-windows-gnu x86_64-unknown-linux-musl
           host-helper/package.sh
           unzip -q host-helper/dist/DuoHelper-Windows.zip -d helper
           duo/windows/package.sh app helper/DuoHelper-Windows "$(cat duo/version.txt)" DuoDesk-Setup.exe
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          (cd app && zip -qr ../DuoDesk-Windows.zip .)
+          gh release create "build-52442873419" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --notes "" DuoDesk-Windows.zip host-helper/dist/DuoHelper-Windows.zip
       - uses: actions/upload-artifact@v4
         with: { name: DuoDesk-Setup, path: DuoDesk-Setup.exe }
   try:

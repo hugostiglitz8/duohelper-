@@ -1,7 +1,7 @@
 #!/bin/bash
 # DuoDesk-Setup.exe from its two halves. On Ubuntu: apt install nsis
 #   duo/windows/package.sh <app folder> <DuoHelper-Windows folder> <version> <out.exe>
-# With duo/private/server.sh (only Kevin's repository, not with TESTERS=1) it brings
+# With duo/private/server.sh (only the owner's repository, not with TESTERS=1) it brings
 # the server along, because the app itself is built in public without it.
 set -euo pipefail
 app="$(realpath "$1")" helper="$(realpath "$2")" version="$3" out="$(realpath -m "$4")"
