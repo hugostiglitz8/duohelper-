@@ -317,8 +317,8 @@ fn last_input() -> u32 {
 
 fn strayed(n: i64, p: &WINDOWPLACEMENT) -> bool {
     let mut now = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-    unsafe { !IsIconic(window(n)).as_bool() && GetWindowPlacement(window(n), &mut now).is_ok() }
-        && now.rcNormalPosition != p.rcNormalPosition
+    let open = unsafe { !IsIconic(window(n)).as_bool() && GetWindowPlacement(window(n), &mut now).is_ok() };
+    open && now.rcNormalPosition != p.rcNormalPosition
 }
 
 fn put_back(n: i64, mut p: WINDOWPLACEMENT) {
