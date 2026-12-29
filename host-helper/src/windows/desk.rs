@@ -9,7 +9,7 @@ fn rect(r: RECT) -> Rect {
 }
 
 /// All of it, and what is seen: Windows gives a window invisible edges to pull at.
-fn boxes(h: HWND) -> Option<(RECT, RECT)> {
+pub fn boxes(h: HWND) -> Option<(RECT, RECT)> {
     let mut all = RECT::default();
     unsafe { GetWindowRect(h, &mut all) }.ok()?;
     let mut seen = all;

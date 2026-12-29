@@ -18,6 +18,12 @@ mod fields;
 mod menus;
 #[path = "windows/remote.rs"]
 mod remote;
+#[path = "windows/taskbar.rs"]
+mod taskbar;
+#[path = "windows/toolbar.rs"]
+mod toolbar;
+#[path = "windows/touch.rs"]
+mod touch;
 
 use crate::desk::Desk;
 use crate::remote::Act;
@@ -105,6 +111,9 @@ pub fn new() -> Windows {
         photographer: photographer(),
         outline: None,
         pad: remote::Pad::default(),
+        taskbar: taskbar::Taskbar::default(),
+        toolbars: crate::toolbar::reader(toolbar::WindowsToolbars::start),
+        touches: touch::start(),
     }
 }
 
@@ -161,6 +170,10 @@ pub struct Windows {
     /// Our window that shows where another one goes, once there was one.
     outline: Option<Option<i64>>,
     pad: remote::Pad,
+    taskbar: taskbar::Taskbar,
+    toolbars: Sender<(Value, OnAnswer)>,
+    /// None: no real touches here.
+    touches: Option<Sender<Value>>,
 }
 
 impl Windows {
@@ -286,10 +299,13 @@ impl Host for Windows {
         let mut f = vec!["apps", "library", "fill", "unfolded", "quit", "windows", "front-windows", "minimize", "desktop", "desktop-shot",
             "frame", "move", "move-full", "resize", "split", "split-apps", "snap-front", "remote"];
         if taskbar().is_some() {
-            f.extend(["dock", "dock-while"]);
+            f.extend(["dock", "dock-while", "pinned"]);
+        }
+        if self.touches.is_some() {
+            f.push("touch");
         }
         if self.uia.is_some() {
-            f.extend(["focus", "enter", "escape", "caret", "arrows", "text", "context", "menus"]);
+            f.extend(["focus", "enter", "escape", "caret", "arrows", "text", "context", "menus", "toolbar"]);
         }
         if screens::phone_screen().is_ok() {
             f.push("fit");
@@ -321,6 +337,17 @@ impl Host for Windows {
         let front = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) };
         list.front = app_id(front).unwrap_or_default();
         Some(list)
+    }
+
+    fn taskbar(&mut self) -> Option<Vec<App>> {
+        let open = self.windows.iter().map(|(id, h)| {
+            (App { id: id.clone(), name: self.names.get(id).cloned().unwrap_or_default() }, *h)
+        });
+        let line = self.taskbar.read(open.collect())?;
+        for p in self.taskbar.pins.iter().filter(|p| !p.program.is_empty() && p.args.is_empty()) {
+            self.programs.insert(p.id.clone(), p.program.clone());
+        }
+        Some(line)
     }
 
     fn icon(&mut self, id: &str) -> Option<Vec<u8>> {
@@ -574,6 +601,16 @@ impl Host for Windows {
 
     fn menus(&mut self, ask: Value, answer: OnAnswer) {
         let _ = self.menus.send((ask, answer));
+    }
+
+    fn toolbar(&mut self, ask: Value, answer: OnAnswer) {
+        let _ = self.toolbars.send((ask, answer));
+    }
+
+    fn touch(&mut self, m: Value) {
+        if let Some(t) = &self.touches {
+            let _ = t.send(m);
+        }
     }
 
     fn remote(&mut self, act: Act) {

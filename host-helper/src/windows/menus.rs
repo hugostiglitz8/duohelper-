@@ -27,6 +27,18 @@ pub enum Own {
     Size,
     New,
     Close,
+    /// The app's settings, by the key that such apps have for it.
+    Settings,
+    /// Those of the computer.
+    Windows,
+}
+
+/// Apps made like a web page (Claude, Discord) and Windows' Terminal open their
+/// settings with Ctrl and a comma, wherever they have put the button.
+fn comma(id: &str) -> bool {
+    let p = std::path::Path::new(id);
+    p.with_file_name("resources").join("app.asar").exists()
+        || p.file_name().is_some_and(|f| f.eq_ignore_ascii_case("WindowsTerminal.exe"))
 }
 
 type Rows = Vec<Row<Id>>;
@@ -314,10 +326,14 @@ impl Menus for WindowsMenus {
             Id::Own(h, Own::All) => {
                 let big = unsafe { IsZoomed(window(*h)) }.as_bool();
                 let row = |what, title| plain(Id::Own(*h, what), title);
-                return Some((vec![
+                let mut rows = vec![
                     row(Own::Minimize, "Minimize"), row(Own::Size, if big { "Restore" } else { "Maximize" }),
                     line(), row(Own::New, "New window"), row(Own::Close, "Close"),
-                ], false));
+                ];
+                if app_id(window(*h)).is_some_and(|id| comma(&id)) {
+                    rows.extend([line(), Row { key: "Ctrl+,".into(), ..row(Own::Settings, "Settings") }]);
+                }
+                return Some((rows, false));
             }
             Id::Own(..) | Id::Line => return None,
             Id::Ui(c) => c,
@@ -373,6 +389,15 @@ impl Menus for WindowsMenus {
                         let _ = AllowSetForegroundWindow(ASFW_ANY);
                         start(&id).is_ok()
                     }),
+                    Own::Settings => {
+                        tap(VK_OEM_COMMA, Mods { ctrl: true, ..Default::default() });
+                        true
+                    }
+                    Own::Windows => {
+                        send(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }]);
+                        let _ = AllowSetForegroundWindow(ASFW_ANY);
+                        start("ms-settings:").is_ok()
+                    }
                     Own::All => false,
                 }
             },
@@ -410,6 +435,7 @@ impl Menus for WindowsMenus {
         let classic = unsafe { GetMenu(h) };
         let bar = if classic.is_invalid() { vec![] } else { classic_rows(number(h), classic.0 as isize) };
         rows.extend(if bar.is_empty() { self.bar_in(h, &id) } else { bar });
+        rows.extend([line(), plain(Id::Own(number(h), Own::Windows), "Windows Settings")]);
         Some((process(h), name, rows))
     }
 

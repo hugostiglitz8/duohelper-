@@ -15,11 +15,11 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
         with: { name: DuoDesk-Windows, path: app, run-id: 52398416172, github-token: '${{ github.token }}' }
-      - uses: actions/download-artifact@v4
-        with: { name: DuoHelper, path: helper, run-id: 52398416172, github-token: '${{ github.token }}' }
       - run: |
-          sudo apt-get update -q && sudo apt-get install -yq nsis
-          unzip -q helper/DuoHelper-Windows.zip -d helper
+          sudo apt-get update -q && sudo apt-get install -yq nsis mingw-w64
+          rustup target add x86_64-pc-windows-gnu x86_64-unknown-linux-musl
+          host-helper/package.sh
+          unzip -q host-helper/dist/DuoHelper-Windows.zip -d helper
           duo/windows/package.sh app helper/DuoHelper-Windows "$(cat duo/version.txt)" DuoDesk-Setup.exe
       - uses: actions/upload-artifact@v4
         with: { name: DuoDesk-Setup, path: DuoDesk-Setup.exe }

@@ -1,0 +1,152 @@
+name: DuoHelper
+
+# Not for pull requests: a stranger's code never runs here. Everything printed or
+# uploaded below can be seen by anyone, so only from these fresh machines.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq mingw-w64
+          rustup target add x86_64-pc-windows-gnu x86_64-unknown-linux-musl
+      - run: cargo test
+      - run: ./package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DuoHelper
+          path: |
+            dist/DuoHelper-Windows.zip
+            dist/DuoHelper-Linux.tar.gz
+
+  linux:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DuoHelper
+      - name: Install everything, twice, then uninstall
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq gnome-shell xvfb x11-xserver-utils at-spi2-core
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+          for i in $(seq 20); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
+          tar xzf DuoHelper-Linux.tar.gz && cd DuoHelper-Linux
+          ./install.sh
+          ./install.sh
+          dpkg-query -W rustdesk
+          gsettings get org.gnome.shell enabled-extensions | grep duohelper
+          systemctl --user is-active duohelper
+          systemctl --user --no-pager status duohelper
+          python3 - <<'PY'
+          import socket
+          s = socket.create_connection(("127.0.0.1", 47653), 5)
+          s.sendall(b'{"duo":1}\n')
+          hello = s.recv(200)
+          print(hello)
+          assert b'"hello"' in hello
+          PY
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+      - name: Use it like the phone does, in a GNOME desktop
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u) DISPLAY=:7
+          export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+          sudo apt-get install -yq gnome-shell-extension-ubuntu-dock gnome-settings-daemon gnome-text-editor \
+            gnome-terminal xserver-xorg-core xserver-xorg-video-dummy imagemagick
+          mkdir -p shots
+          gsettings set org.gnome.shell enabled-extensions "['ubuntu-dock@ubuntu.com', 'duohelper@hugostiglitz8.github.io']"
+          bash repo/linux/session.sh "$PWD/shots"
+          ~/.local/bin/duohelper --check
+          python3 repo/linux/selftest.py "$PWD/shots" || { tail -n 40 shots/*.log; exit 1; }
+      - name: Uninstall
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+          cd DuoHelper-Linux
+          ./install.sh --uninstall
+          ! systemctl --user is-active duohelper
+          ! gsettings get org.gnome.shell enabled-extensions | grep duohelper
+
+  windows:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: DuoHelper
+      - name: Install everything
+        shell: powershell
+        run: |
+          Expand-Archive DuoHelper-Windows.zip .
+          .\DuoHelper-Windows\install.ps1
+          Start-Sleep 3
+          & "$env:ProgramFiles\DuoHelper\duohelper.exe" --check | Write-Host
+      - name: The dock and the toolbars
+        run: python windows/taskbar.py
+      - name: Real touches
+        if: success() || failure()
+        run: python windows/touch.py
+      - name: Use it like the phone does
+        if: success() || failure()
+        run: python windows/selftest.py
+      - name: The open phone, and the phone as a remote
+        if: success() || failure()
+        run: |
+          Stop-Process -Name notepad -Force -ErrorAction SilentlyContinue
+          Start-Process notepad; Start-Sleep 3
+          python windows/unfolded.py
+          Stop-Process -Name notepad -Force -ErrorAction SilentlyContinue
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Typing
+        if: success() || failure()
+        run: python windows/typing.py
+      - name: Menus
+        if: success() || failure()
+        run: python windows/menus.py
+      - name: Borrow another program's virtual monitor
+        if: success() || failure()
+        run: python windows/borrowed.py
+      - name: It stays when DuoHelper goes
+        shell: powershell
+        run: |
+          .\DuoHelper-Windows\install.ps1 -Uninstall
+          if (-not (Get-PnpDevice -Class Display | Where-Object { $_.HardwareID -contains 'Root\MttVDD' })) { throw 'the monitor is gone' }
+          New-Item -ItemType File -Force "$env:ProgramFiles\DuoHelper\our-monitor" | Out-Null
+      - name: Uninstall
+        shell: powershell
+        run: |
+          .\DuoHelper-Windows\install.ps1 -Uninstall
+          if (Get-Process duohelper -ErrorAction SilentlyContinue) { throw 'still running' }
+          if (Get-PnpDevice -Class Display | Where-Object { $_.HardwareID -contains 'Root\MttVDD' }) { throw 'our monitor is still there' }
+      - name: Logs
+        if: always()
+        shell: powershell
+        run: |
+          Get-Content "$env:LOCALAPPDATA\DuoHelper.log" -ErrorAction SilentlyContinue
+          Get-ScheduledTaskInfo DuoHelper -ErrorAction SilentlyContinue | Format-List LastTaskResult
+          Get-Process duohelper -ErrorAction SilentlyContinue | Format-Table Id,StartTime
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error','Windows Error Reporting'} -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated,Message
+          Get-PnpDevice -Class Display,Monitor | Format-Table -AutoSize
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: windows/*.*g
