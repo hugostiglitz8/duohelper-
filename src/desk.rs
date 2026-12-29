@@ -584,10 +584,11 @@ impl Mover {
                 self.turning.push((w.n, Some(t), t.strip(z.round() as i32, to)));
                 continue;
             }
-            let (ww, h) = (w.rect.w.min(to.w), w.rect.h.min(to.h));
+            // One that has only one size keeps it, and shows its start.
+            let (ww, h) = if w.sizes { (w.rect.w.min(to.w), w.rect.h.min(to.h)) } else { (w.rect.w, w.rect.h) };
             let mid = |v: i32, z: i32, o: i32, of: i32, on: i32, span: i32, size: i32| {
                 let m = f64::from(v + z / 2 - o) / f64::from(of) * f64::from(span);
-                (on + m.round() as i32 - size / 2).clamp(on, on + span - size)
+                (on + m.round() as i32 - size / 2).min(on + span - size).max(on)
             };
             let x = mid(w.rect.x, w.rect.w, from.x, from.w, to.x, to.w, ww);
             let y = mid(w.rect.y, w.rect.h, from.y, from.h, to.y, to.h, h);
@@ -740,6 +741,27 @@ mod tests {
         m.turned(&mut d, &was);
         assert_eq!(d.at(1), Rect::new(0, 30, 800, 970));
         assert_eq!((d.at(2).w, d.at(2).h), (600, 400));
+    }
+
+    #[test]
+    fn one_that_is_too_wide_is_pulled_along() {
+        let (m, mut d) = (Mover::default(), Fake::new(1000, 1600));
+        let was = Rect::new(-100, 200, 1500, 400);
+        d.0.windows[0].rect = was;
+        for (x, at) in [(0.3, 0), (-0.25, -250), (-3.0, -500), (0.0, 0)] {
+            m.pan(&mut d, 1, x, 0.9);
+            assert_eq!(d.at(1), Rect { x: at, ..was });
+        }
+        m.pan(&mut d, 2, -0.5, 0.0);
+        assert_eq!(d.at(2).x, 300);
+    }
+
+    #[test]
+    fn one_under_another_that_is_always_on_top_still_has_its_frame() {
+        let d = Fake::new(1600, 1000);
+        let f = Mover::default().frame(&d.0, 2, 1);
+        assert_eq!((&f["n"], f["clear"].as_array().unwrap().len(), &f["behind"]), (&json!(2), 2, &json!(false)));
+        assert_eq!(Mover::default().frame(&d.0, 1, 1)["behind"], true);
     }
 
     #[test]

@@ -142,7 +142,10 @@ impl Desk for Windows {
             let Some((all, seen)) = boxes(h) else { return to };
             let (left, top) = (seen.left - all.left, seen.top - all.top);
             let (w, h_) = (to.w + left + all.right - seen.right, to.h + top + all.bottom - seen.bottom);
-            let _ = SetWindowPos(h, None, to.x - left, to.y - top, w, h_, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            // One that nobody can pull bigger or smaller would only be cut off.
+            let sizes = WINDOW_STYLE(GetWindowLongPtrW(h, GWL_STYLE) as u32).contains(WS_THICKFRAME);
+            let keep = if sizes { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOSIZE };
+            let _ = SetWindowPos(h, None, to.x - left, to.y - top, w, h_, keep | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
             boxes(h).map_or(to, |b| rect(b.1))
         }
     }

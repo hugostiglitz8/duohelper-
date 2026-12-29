@@ -10,6 +10,7 @@ The computer side of DuoDesk for Windows and Linux. Its Mac sibling is DuoDispla
 | **Resize window** (fill the desktop, and back) | maximize | maximize |
 | **One app at a time**, full screen while the phone is folded | maximizes windows as they come to the front | the same |
 | **Windows while unfolded**: move, resize, snap side by side, the three window buttons | yes (`windows/unfolded.py`) | yes |
+| **A window bigger than the phone's screen** is pulled along | yes (`pan`, `windows/fits.py`) | not yet |
 | **The phone's own dock** in the order of the taskbar | the pinned apps from the registry (`Taskband`), then what else is open; the list is sent again when it changes | not yet, the phone shows the desktop's own |
 | **An app's toolbar, big** | UI Automation: up to three rows at the window's top, the window's own buttons left out (`src/toolbar.rs`) | not yet |
 | **Real touches**: a swipe or pinch arrives as fingers, so the app scrolls, glides and zooms by itself; a switch on the phone, off at first | touch injection (`src/touch.rs`) | not yet |
@@ -17,7 +18,7 @@ The computer side of DuoDesk for Windows and Linux. Its Mac sibling is DuoDispla
 | **Hide the Dock** | the taskbar's own auto-hide setting | the same setting of Ubuntu's Dock or Dash to Dock |
 | **Auto keyboard** | UI Automation (what screen readers use) | accessibility events (AT-SPI), plus what Wayland apps tell GNOME |
 | **Typing**: the phone's text editor, the space bar cursor, Enter and Escape close the keyboard | UI Automation, and the clipboard for what it can't change; it gets back what it had | accessibility (AT-SPI), and the clipboard where that can't change a text, as in Chrome; it gets back what it had |
-| **Menus as lists**: a right click's, the app's own, the icons by the clock with theirs | the classic menu bar directly, all others through UI Automation; the icons by the clock are in the taskbar | accessibility (AT-SPI); GNOME's own menus and the icons (Ubuntu's AppIndicators) through the extension. Buttons that open menus stand in where an app has no menu bar |
+| **Menus as lists**: a right click's, the app's own, the icons by the clock with theirs | the classic menu bar directly, all others through UI Automation; the icons by the clock (Windows 11) from the taskbar's own list of them, clicked where they are (`src/windows/extras.rs`) | accessibility (AT-SPI); GNOME's own menus and the icons (Ubuntu's AppIndicators) through the extension. Buttons that open menus stand in where an app has no menu bar |
 | **Remote without a picture**: the phone as a trackpad and keyboard, with media keys | yes; scrolling and typing through SendInput | GNOME's virtual devices, through the extension. The keys are a Mac's: ⌘ becomes Control (`src/remote.rs`) |
 | **The phone's microphone** for every app | not yet | a source of its own in PipeWire or PulseAudio, and the computer's input while it is on; needs `pactl` (Ubuntu has it, package `pulseaudio-utils`) |
 | **An icon by the clock**: hollow while nobody is here, filled while a device is connected; a click says which one | yes (`src/windows/tray.rs`); Windows 11 keeps new icons behind the ^ until the user drags them out | not yet |
