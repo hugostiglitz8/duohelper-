@@ -15,8 +15,8 @@ const MAX_FILE: u64 = 20_000_000_000;
 
 /// Opening one of these would run it. They are only saved.
 const RUNS: &[&str] = &[
-    "app", "appimage", "appinstaller", "application", "appx", "bat", "cmd", "com", "command", "cpl", "desktop", "diagcab",
-    "exe", "fileloc", "gadget", "hta", "inetloc", "jar", "js", "jse", "lnk", "msc", "msi", "msix", "msp", "pif", "ps1", "py",
+    "app", "appimage", "appinstaller", "application", "appx", "appxbundle", "bat", "cmd", "com", "command", "cpl", "desktop", "diagcab",
+    "exe", "fileloc", "gadget", "hta", "inetloc", "jar", "jnlp", "js", "jse", "lnk", "msc", "msi", "msix", "msixbundle", "msp", "pif", "ps1", "py", "pyw", "pyz",
     "reg", "run", "scf", "scpt", "scr", "settingcontent-ms", "sh", "terminal", "tool", "url", "vbe", "vbs", "webloc",
     "workflow", "ws", "wsf", "wsh",
 ];

@@ -54,6 +54,8 @@ check("dark or light, as the taskbar", p.last.get("look"), {"type": "look", "dar
 
 def icons():
     log.write_text("")
+    pad = subprocess.Popen("notepad.exe")  # what was open before may be hidden, or a dialog
+    time.sleep(2)
     was = front()
     for _ in range(4):
         s = time.time(); m = p.ask("extras")
@@ -88,7 +90,7 @@ def icons():
             p.send(cmd="extra", app=mixer["app"], n=0, close=True); time.sleep(1)
             print("   in front:", front(), "was", was)
             check("never mind", (bool(titles(m, "menu")), told().strip().split("\n")[-1]), (True, "picked 0"))
-
+    pad.terminate()
 
 
 def too_wide():

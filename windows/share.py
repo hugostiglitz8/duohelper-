@@ -108,9 +108,7 @@ calc = pathlib.Path(os.environ["SystemRoot"], "System32", "where.exe").read_byte
 for name in ("Setup.exe", "photo.jpg.exe", "x.msi", "x.bat", "x.ps1", "x.lnk", "x.url", "x.reg", "x.hta", "x.chm", "x.vb", "x.wsc", "x.mst",
              "x.msixbundle", "x.iso", "x.library-ms", "x.py", "x.pyw", "x.jnlp"):
     m = give(name, calc)
-    print("  ", name, "opened" if m["opened"] else "only saved")
-    if name.endswith((".exe", ".msi", ".bat", ".ps1", ".lnk", ".url", ".reg", ".hta", ".chm", ".vb", ".mst")):
-        check(f"{name} is only saved, and marked", (m["done"], m["opened"], marked(m["name"])), (True, False, True))
+    check(f"{name} is only saved, and marked", (m["done"], m["opened"], marked(m["name"])), (True, False, True))
     time.sleep(.5)
 
 # Nothing opens these: Windows asks what should.
