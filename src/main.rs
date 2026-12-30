@@ -86,10 +86,17 @@ fn main() {
             (Ok(w), Ok(h)) => fit_for_a_moment(w, h),
             _ => fail(USAGE),
         },
-        ["--restore"] => match platform::new().unfit() {
-            Ok(()) => 0,
-            Err(e) => fail(&e),
-        },
+        ["--restore"] => {
+            let mut host = platform::new();
+            if let Some(f) = host.dock_note().filter(|f| f.exists()) {
+                host.hide_dock(false);
+                let _ = std::fs::remove_file(f);
+            }
+            match host.unfit() {
+                Ok(()) => 0,
+                Err(e) => fail(&e),
+            }
+        }
         #[cfg(windows)]
         ["--screens"] => match platform::screens() {
             Ok(s) => done(&s),

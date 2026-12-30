@@ -11,14 +11,16 @@ The computer side of DuoDesk for Windows and Linux. Its Mac sibling is DuoDispla
 | **One app at a time**, full screen while the phone is folded | maximizes windows as they come to the front | the same |
 | **Windows while unfolded**: move, resize, snap side by side, the three window buttons | yes (`windows/unfolded.py`) | yes |
 | **A window bigger than the phone's screen** is pulled along | yes (`pan`, `windows/fits.py`) | not yet |
+| **A window with one size only** (a mixer, for example) keeps it, and begins in the middle of the folded phone | yes (`keep_size`, `windows/fixed.py`) | not yet |
 | **The phone's own dock** in the order of the taskbar | the pinned apps from the registry (`Taskband`), then what else is open; the list is sent again when it changes | not yet, the phone shows the desktop's own |
 | **An app's toolbar, big** | UI Automation: up to three rows at the window's top, the window's own buttons left out (`src/toolbar.rs`) | not yet |
 | **Real touches**: a swipe or pinch arrives as fingers, so the app scrolls, glides and zooms by itself; a switch on the phone, off at first | touch injection (`src/touch.rs`) | not yet |
 | **Settings in the menus** | the app's own where its shortcut is known (Ctrl+,), and Windows Settings at the end | the app's own menus |
-| **Hide the Dock** | the taskbar's own auto-hide setting | the same setting of Ubuntu's Dock or Dash to Dock |
+| **Hide the Dock** | the taskbar's own auto-hide setting, and it is taken away when it shows by itself, as it does while an app wants attention (`windows/bar.py`) | the same setting of Ubuntu's Dock or Dash to Dock |
 | **Auto keyboard** | UI Automation (what screen readers use) | accessibility events (AT-SPI), plus what Wayland apps tell GNOME |
 | **Typing**: the phone's text editor, the space bar cursor, Enter and Escape close the keyboard | UI Automation, and the clipboard for what it can't change; it gets back what it had | accessibility (AT-SPI), and the clipboard where that can't change a text, as in Chrome; it gets back what it had |
 | **Menus as lists**: a right click's, the app's own, the icons by the clock with theirs | the classic menu bar directly, all others through UI Automation; the icons by the clock (Windows 11) from the taskbar's own list of them, clicked where they are (`src/windows/extras.rs`) | accessibility (AT-SPI); GNOME's own menus and the icons (Ubuntu's AppIndicators) through the extension. Buttons that open menus stand in where an app has no menu bar |
+| **Wake a sleeping computer**: this one sends the signal for the phone | yes (`src/wake.rs`) | yes |
 | **Open in DuoDesk**: a link shared on the phone opens in the browser, a file is saved in Downloads and opens in its app; programs and scripts are only saved | yes (`src/share.rs`, `windows/share.py`); files are marked as downloads | yes, through `xdg-open` |
 | **Remote without a picture**: the phone as a trackpad and keyboard, with media keys | yes; scrolling and typing through SendInput | GNOME's virtual devices, through the extension. The keys are a Mac's: ⌘ becomes Control (`src/remote.rs`) |
 | **The phone's microphone** for every app | not yet | a source of its own in PipeWire or PulseAudio, and the computer's input while it is on; needs `pactl` (Ubuntu has it, package `pulseaudio-utils`) |

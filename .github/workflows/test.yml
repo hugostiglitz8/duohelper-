@@ -84,7 +84,7 @@ jobs:
   windows:
     needs: build
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       PYTHONUTF8: 1
     steps:
@@ -131,6 +131,12 @@ jobs:
       - name: Links and files from the phone
         if: success() || failure()
         run: python windows/share.py
+      - name: Waking others, and windows with one size only
+        if: success() || failure()
+        run: python windows/fixed.py
+      - name: The hidden taskbar stays away
+        if: success() || failure()
+        run: python windows/bar.py kill
       - name: Borrow another program's virtual monitor
         if: success() || failure()
         run: python windows/borrowed.py
