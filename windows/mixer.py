@@ -1,6 +1,6 @@
 """Two windows for the tests. "wide": as some mixers have it, no title bar, one size, and
 it knows nothing of scaling. "tray": an icon by the clock with a menu, which writes
-down what happened to it."""
+down what happened to it. "flash": it wants attention once it is behind others."""
 import ctypes, ctypes.wintypes as t, sys
 
 u, k, shell, g = ctypes.windll.user32, ctypes.windll.kernel32, ctypes.windll.shell32, ctypes.windll.gdi32
@@ -63,6 +63,21 @@ c = Class(proc=keep, inst=k.GetModuleHandleW(None), back=g.CreateSolidBrush(0x80
 u.RegisterClassW(ctypes.byref(c))
 if what == "wide":
     h = u.CreateWindowExW(0, "TestMixer", "Test Mixer", 0x96020000, 20, 60, 1425, 620, None, None, None, None)
+elif what == "flash":
+    class Flash(ctypes.Structure):
+        _fields_ = [("size", t.UINT), ("h", t.HWND), ("flags", t.DWORD), ("count", t.UINT), ("time", t.DWORD)]
+
+    h = u.CreateWindowExW(0, "TestMixer", "Test Flash", 0x10CF0000, 40, 60, 500, 400, None, None, None, None)
+    tick = ctypes.WINFUNCTYPE(None, t.HWND, t.UINT, ctypes.c_size_t, t.DWORD)
+    begun = []
+
+    def look(*_):
+        if u.GetForegroundWindow() != h and not begun:
+            begun.append(1)
+            u.FlashWindowEx(ctypes.byref(Flash(ctypes.sizeof(Flash), h, 3 | 12, 0, 0)))
+
+    look = tick(look)
+    u.SetTimer(t.HWND(h), 1, 500, look)
 else:
     h = u.CreateWindowExW(0, "TestMixer", "Test Tray", 0, 0, 0, 10, 10, None, None, None, None)
     n = Nid(size=ctypes.sizeof(Nid), h=h, id=5, flags=7, msg=0x8001, icon=u.LoadIconW(None, 32516), tip="Test mixer: 70 %")
