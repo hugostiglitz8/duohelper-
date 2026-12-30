@@ -350,6 +350,8 @@ pub trait Host {
     }
     /// Doesn't wait for them.
     fn picture(&mut self, _: Picture, _: OnPicture) {}
+    /// Ten times a second while a phone has it hidden.
+    fn dock_stays_away(&mut self) {}
     /// Where to write down that the taskbar has to come back, if we are killed.
     fn dock_note(&self) -> Option<std::path::PathBuf> {
         None
@@ -676,6 +678,9 @@ impl<H: Host> Server<H> {
 
     /// Ten times a second: where the front window is, and what still has to move.
     fn look(&mut self) {
+        if self.dock_back {
+            self.host.dock_stays_away();
+        }
         let windows = self.host.windows();
         let front = self.host.front().unwrap_or_default().n;
         let Some((desk, k)) = self.host.desk() else { return };

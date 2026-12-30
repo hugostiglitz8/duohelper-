@@ -1,6 +1,6 @@
 [package]
 name = "duohelper"
-version = "0.9.4"
+version = "0.9.5"
 edition = "2021"
 description = "DuoDesk's helper for Windows and Linux computers: app switcher, auto keyboard, phone-sized screen"
 license = "AGPL-3.0"
@@ -29,6 +29,7 @@ windows = { version = "0.61", features = [
   "Win32_Graphics_Gdi",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
+  "Win32_System_SystemInformation",
   "Win32_Networking_WinSock",
   "Win32_Storage_EnhancedStorage",
   "Win32_Storage_FileSystem",

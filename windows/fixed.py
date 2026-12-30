@@ -1,4 +1,4 @@
-"""A window with one size only, as Voicemeeter's, while the phone is folded and turned.
+"""Waking others, and a window with one size only, as Voicemeeter's, while the phone is folded and turned.
 On a real Windows desktop."""
 import ctypes, pathlib, subprocess, sys, time
 from ctypes import wintypes
@@ -21,14 +21,20 @@ def screen():
     return u.GetSystemMetrics(0), u.GetSystemMetrics(1)
 
 
+home = screen()
 p = Phone()
+hello = p.last["hello"]
+check("the network card's own address", bool(hello.get("macs")), True)
+print("  ", len(hello.get("macs") or []), "of them")
+r = p.ask("wake", macs=["02:00:00:00:00:09"], n=1)
+check("waking another computer: it went out", (r["ok"], r["n"]), (True, 1))
+check("not to nonsense", p.ask("wake", macs=["nonsense"], n=2)["ok"], False)
 p.send(cmd="posture", open=False)
 for tall in (620, 720, 1100):
     print("---", tall)
-    before = screen()
     m = subprocess.Popen([sys.executable, str(here / "mixer.py"), "wide", str(tall)]); time.sleep(2)
     subprocess.Popen("notepad.exe"); time.sleep(1); p.send(cmd="window", n=next(w["n"] for w in p.windows() if "python" in w["app"].lower()))
-    time.sleep(1); print("   at first", screen(), at())
+    time.sleep(1); was = at(); print("   at first", screen(), was)
     first = None
     for w, h in ((700, 1018), (1018, 700), (700, 1018)):
         p.ask("fit", w=w, h=h); time.sleep(4); p.windows(); time.sleep(.5); p.windows()
@@ -41,8 +47,13 @@ for tall in (620, 720, 1100):
         r = p.ask("move", begin=True); p.send(cmd="move", end=True)
         check("can be moved", r["ok"], True)
     shot(f"fixed-{tall}")
-    p.s.close(); time.sleep(6)
+    p.s.close()
+    end = time.time() + 40
+    while screen() != home and time.time() < end:
+        time.sleep(.5)
+    time.sleep(4)
     print("   the phone is gone", screen(), at())
+    check("as before", (screen(), at()), (home, was))
     m.kill(); subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
     p = Phone(); p.send(cmd="posture", open=False)
 done()

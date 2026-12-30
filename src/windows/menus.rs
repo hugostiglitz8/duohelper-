@@ -9,6 +9,12 @@ use crate::remote::Mods;
 use std::collections::VecDeque;
 
 const MOST_ROWS: usize = 120;
+/// Until then the hidden taskbar shows because we need it.
+static BAR_WANTED: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn bar_wanted() -> bool {
+    BAR_WANTED.lock().unwrap().is_some_and(|t| Instant::now() < t)
+}
 
 #[derive(Clone)]
 pub enum Id {
@@ -357,6 +363,7 @@ impl WindowsMenus {
 
     /// The same, and the taskbar comes up if it hides: only then it has them.
     fn tray_shown(&self) -> Vec<TrayButton> {
+        *BAR_WANTED.lock().unwrap() = Some(Instant::now() + Duration::from_secs(6));
         let seen = |all: &Vec<TrayButton>| {
             let foot = desk::main_screen().1.rcMonitor.bottom;
             let at = |b: &TrayButton| unsafe { b.el.CurrentBoundingRectangle() };

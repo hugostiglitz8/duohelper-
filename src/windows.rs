@@ -115,6 +115,10 @@ pub fn new() -> Windows {
         photos: Arc::default(),
         photographer: photographer(),
         outline: None,
+        one_size: HashMap::new(),
+        middle: HashMap::new(),
+        fit_at: None,
+        bar_up: None,
         pad: remote::Pad::default(),
         taskbar: taskbar::Taskbar::default(),
         toolbars: crate::toolbar::reader(toolbar::WindowsToolbars::start),
@@ -174,6 +178,13 @@ pub struct Windows {
     photographer: Sender<Box<dyn FnOnce() + Send>>,
     /// Our window that shows where another one goes, once there was one.
     outline: Option<Option<i64>>,
+    /// Windows with one size only, and that size in points: see `keep_size`.
+    one_size: HashMap<isize, (f64, f64)>,
+    /// The screen they were put in the middle of.
+    middle: HashMap<isize, RECT>,
+    fit_at: Option<Instant>,
+    /// The hidden taskbar shows: since when, and how often we have sent it away.
+    bar_up: Option<(Instant, u8)>,
     pad: remote::Pad,
     taskbar: taskbar::Taskbar,
     toolbars: Sender<(Value, OnAnswer)>,
@@ -254,6 +265,48 @@ impl Windows {
         }
     }
 
+    /// Its size, unless it is the screen's: then it is a game, or Windows made it so.
+    fn note_size(&mut self, h: HWND) {
+        self.one_size.retain(|&h, _| unsafe { IsWindow(Some(HWND(h as *mut _))) }.as_bool());
+        self.middle.retain(|h, _| self.one_size.contains_key(h));
+        let Some((r, screen)) = one_size(h) else { return };
+        if r != screen.0 {
+            let size = (f64::from(r.right - r.left) / screen.1, f64::from(r.bottom - r.top) / screen.1);
+            self.one_size.insert(h.0 as isize, size);
+        }
+    }
+
+    /// A window that only has one size, such as a mixer's. If it once covers the
+    /// whole screen, Windows takes it for a game and makes it as big as every
+    /// screen that comes: it gets its own size back. On the folded phone it begins
+    /// in the middle, after each turn as well.
+    fn keep_size(&mut self, h: HWND) {
+        let Some((r, (screen, scale))) = one_size(h) else { return };
+        let n = h.0 as isize;
+        if !self.one_size.contains_key(&n) {
+            self.note_size(h);
+        }
+        let Some(&(w, h_)) = self.one_size.get(&n) else { return };
+        let blown = r == screen;
+        let (w, h_) = if blown {
+            ((w * scale).round() as i32, (h_ * scale).round() as i32)
+        } else {
+            (r.right - r.left, r.bottom - r.top)
+        };
+        // Windows and the app move it as well while the screen changes.
+        let changing = self.fit_at.is_some_and(|t| t.elapsed() < Duration::from_millis(2500));
+        let begins = self.posture == Posture::Folded && (changing || self.middle.get(&n) != Some(&screen));
+        if !blown && !begins {
+            return;
+        }
+        self.middle.insert(n, screen);
+        let (x, y) = ((screen.left + screen.right - w) / 2, (screen.top + screen.bottom - h_) / 2);
+        if blown || (r.left, r.top) != (x, y) {
+            let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+            let _ = unsafe { SetWindowPos(h, None, x, y, w, h_, if blown { flags } else { flags | SWP_NOSIZE }) };
+        }
+    }
+
     /// The windows we maximized get their own size again, if that is still ours.
     fn unfill(&mut self) {
         for h in std::mem::take(&mut self.filled) {
@@ -314,6 +367,38 @@ impl Windows {
                 }
             }
         });
+    }
+}
+
+/// The start menu, the search, the panels by the clock, the pictures over the
+/// taskbar's icons, and menus.
+const BAR_PANELS: &[&str] = &[
+    "ControlCenterWindow", "TopLevelWindowForOverflowXamlIsland", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow",
+    "Shell_InputSwitchTopLevelWindow", "TaskListThumbnailWnd", "#32768",
+];
+
+fn to_desktop() {
+    if let Ok(h) = unsafe { FindWindowW(w!("Progman"), None) } {
+        let _ = unsafe { SetForegroundWindow(h) };
+    }
+}
+
+/// Where a window is that nobody can make bigger or smaller, with its screen and
+/// the pixels to a point there.
+fn one_size(h: HWND) -> Option<(RECT, (RECT, f64))> {
+    unsafe {
+        let style = WINDOW_STYLE(GetWindowLongPtrW(h, GWL_STYLE) as u32);
+        let movable = style.contains(WS_CAPTION) || style.contains(WS_MINIMIZEBOX);
+        if !movable || style.contains(WS_THICKFRAME) || style.contains(WS_MAXIMIZEBOX) || !in_alt_tab(h) {
+            return None;
+        }
+        if IsIconic(h).as_bool() || IsZoomed(h).as_bool() {
+            return None;
+        }
+        let screen = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut r = RECT::default();
+        (GetMonitorInfoW(screen, &mut m).as_bool() && GetWindowRect(h, &mut r).is_ok()).then(|| (r, (m.rcMonitor, desk::scale(screen))))
     }
 }
 
@@ -535,6 +620,8 @@ impl Host for Windows {
 
     fn fit(&mut self, w: u32, h: u32) -> Result<(u32, u32), String> {
         HOMING.fetch_add(1, Ordering::SeqCst);
+        alt_tab_windows().into_iter().for_each(|h| self.note_size(h));
+        self.fit_at = Some(Instant::now());
         if !screens::fitted() && self.homes.is_empty() {
             for h in alt_tab_windows() {
                 let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
@@ -578,6 +665,9 @@ impl Host for Windows {
         if p == Posture::Folded {
             self.seen.retain(|&h| unsafe { IsWindow(Some(HWND(h as *mut _))) }.as_bool());
             self.fill_once(unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) });
+        }
+        if p != Posture::Away && screens::fitted() {
+            self.keep_size(unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) });
         }
     }
 
@@ -673,6 +763,9 @@ impl Host for Windows {
         self.tucked.retain(|(h, _)| !open.contains(h));
         self.tucked.extend(open.iter().map(|&h| (h, Instant::now())));
         self.put_away = open;
+        // Else the taskbar may get the front, and then it shows.
+        send(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }]);
+        to_desktop();
         true
     }
 
@@ -736,6 +829,55 @@ impl Host for Windows {
                 }
             }
         }));
+    }
+
+    /// Windows shows a hidden taskbar for as long as an app there wants attention,
+    /// or while it has the front.
+    fn dock_stays_away(&mut self) {
+        let Some(bar) = taskbar() else { return };
+        let mut r = RECT::default();
+        if unsafe { GetWindowRect(bar.hWnd, &mut r) }.is_err() {
+            return;
+        }
+        let foot = desk::main_screen().1.rcMonitor.bottom;
+        if foot - r.top <= 8 || r.bottom - r.top > r.right - r.left {
+            // Away, or one at a side.
+            if self.bar_up.is_some_and(|(since, _)| since.elapsed() > Duration::from_secs(5)) {
+                self.bar_up = None;
+            }
+            return;
+        }
+        let front = unsafe { GetForegroundWindow() };
+        let mut p = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut p) };
+        let still = unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(last_input());
+        // Somebody is using it, or something that came out of it.
+        let used = menus::bar_wanted()
+            || still < 3000 && p.y >= r.top && p.x >= r.left && p.x < r.right
+            || BAR_PANELS.contains(&&class_name(front)[..]);
+        let (since, times) = self.bar_up.unwrap_or((Instant::now(), 0));
+        if used || since.elapsed() < Duration::from_millis(400) {
+            self.bar_up = Some((if used { Instant::now() } else { since }, times));
+            return;
+        }
+        // It comes back again and again: then it isn't ours to fight with.
+        if times >= 5 {
+            if since.elapsed() > Duration::from_secs(30) {
+                self.bar_up = None;
+            }
+            return;
+        }
+        if class_name(front) == "Shell_TrayWnd" {
+            send(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }]);
+            match alt_tab_windows().into_iter().find(|&h| !unsafe { IsIconic(h) }.as_bool()) {
+                Some(h) => _ = unsafe { SetForegroundWindow(h) },
+                None => to_desktop(),
+            }
+        }
+        // Where Windows itself puts it, all but two rows below the screen.
+        let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+        let _ = unsafe { SetWindowPos(bar.hWnd, None, r.left, foot - 2, 0, 0, flags) };
+        self.bar_up = Some((Instant::now(), times + 1));
     }
 
     fn dock_note(&self) -> Option<std::path::PathBuf> {
