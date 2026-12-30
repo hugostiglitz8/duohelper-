@@ -183,8 +183,8 @@ pub struct Windows {
     /// The screen they were put in the middle of.
     middle: HashMap<isize, RECT>,
     fit_at: Option<Instant>,
-    /// The hidden taskbar shows: since when, and how often we have sent it away.
-    bar_up: Option<(Instant, u8)>,
+    /// The hidden taskbar shows, since then.
+    bar_up: Option<Instant>,
     pad: remote::Pad,
     taskbar: taskbar::Taskbar,
     toolbars: Sender<(Value, OnAnswer)>,
@@ -382,6 +382,14 @@ const BAR_PANELS: &[&str] = &[
     "ControlCenterWindow", "TopLevelWindowForOverflowXamlIsland", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow",
     "Shell_InputSwitchTopLevelWindow", "TaskListThumbnailWnd", "#32768",
 ];
+
+/// It is there again, if `dock_stays_away` took it away: for its icons, once the
+/// phone is gone, and when we start after being killed.
+fn show_bar() {
+    if let Some(b) = taskbar().filter(|b| !unsafe { IsWindowVisible(b.hWnd) }.as_bool()) {
+        let _ = unsafe { ShowWindow(b.hWnd, SW_SHOWNA) };
+    }
+}
 
 fn to_desktop() {
     if let Ok(h) = unsafe { FindWindowW(w!("Progman"), None) } {
@@ -592,6 +600,7 @@ impl Host for Windows {
     }
 
     fn hide_dock(&mut self, hide: bool) {
+        show_bar();
         let Some(mut bar) = taskbar() else { return };
         bar.lParam = LPARAM(if hide { ABS_AUTOHIDE } else { ABS_ALWAYSONTOP } as isize);
         unsafe { SHAppBarMessage(ABM_SETSTATE, &mut bar) };
@@ -842,17 +851,14 @@ impl Host for Windows {
     /// Windows shows a hidden taskbar for as long as an app there wants attention,
     /// or while it has the front.
     fn dock_stays_away(&mut self) {
-        let Some(bar) = taskbar() else { return };
+        let Some(bar) = taskbar().filter(|b| unsafe { IsWindowVisible(b.hWnd) }.as_bool()) else { return };
         let mut r = RECT::default();
         if unsafe { GetWindowRect(bar.hWnd, &mut r) }.is_err() {
             return;
         }
         let foot = desk::main_screen().1.rcMonitor.bottom;
         if foot - r.top <= 8 || r.bottom - r.top > r.right - r.left {
-            // Away, or one at a side.
-            if self.bar_up.is_some_and(|(since, _)| since.elapsed() > Duration::from_secs(5)) {
-                self.bar_up = None;
-            }
+            self.bar_up = None; // away, or one at a side
             return;
         }
         let front = unsafe { GetForegroundWindow() };
@@ -863,16 +869,9 @@ impl Host for Windows {
         let used = menus::bar_wanted()
             || still < 3000 && p.y >= r.top && p.x >= r.left && p.x < r.right
             || BAR_PANELS.contains(&&class_name(front)[..]);
-        let (since, times) = self.bar_up.unwrap_or((Instant::now(), 0));
-        if used || since.elapsed() < Duration::from_millis(400) {
-            self.bar_up = Some((if used { Instant::now() } else { since }, times));
-            return;
-        }
-        // It comes back again and again: then it isn't ours to fight with.
-        if times >= 5 {
-            if since.elapsed() > Duration::from_secs(30) {
-                self.bar_up = None;
-            }
+        let since = self.bar_up.filter(|_| !used).unwrap_or_else(Instant::now);
+        self.bar_up = Some(since);
+        if since.elapsed() < Duration::from_millis(400) {
             return;
         }
         if class_name(front) == "Shell_TrayWnd" {
@@ -882,10 +881,9 @@ impl Host for Windows {
                 None => to_desktop(),
             }
         }
-        // Where Windows itself puts it, all but two rows below the screen.
-        let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
-        let _ = unsafe { SetWindowPos(bar.hWnd, None, r.left, foot - 2, 0, 0, flags) };
-        self.bar_up = Some((Instant::now(), times + 1));
+        // Moving it or ending the blinking doesn't help. `show_bar` brings it back.
+        let _ = unsafe { ShowWindowAsync(bar.hWnd, SW_HIDE) };
+        self.bar_up = None;
     }
 
     fn dock_note(&self) -> Option<std::path::PathBuf> {

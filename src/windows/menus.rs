@@ -364,6 +364,7 @@ impl WindowsMenus {
     /// The same, and the taskbar comes up if it hides: only then it has them.
     fn tray_shown(&self) -> Vec<TrayButton> {
         *BAR_WANTED.lock().unwrap() = Some(Instant::now() + Duration::from_secs(6));
+        show_bar();
         let seen = |all: &Vec<TrayButton>| {
             let foot = desk::main_screen().1.rcMonitor.bottom;
             let at = |b: &TrayButton| unsafe { b.el.CurrentBoundingRectangle() };

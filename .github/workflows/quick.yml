@@ -24,9 +24,11 @@ jobs:
           Expand-Archive DuoHelper-Windows.zip .
           .\DuoHelper-Windows\install.ps1
           Start-Sleep 3
-      - run: python windows/fixed.py
+      - run: python windows/bar.py
       - if: always()
-        run: python windows/bar.py try
+        run: python windows/bar.py kill
+      - if: always()
+        run: python windows/fits.py
       - if: always()
         shell: powershell
         run: Get-Content "$env:LOCALAPPDATA\DuoHelper.log" -ErrorAction SilentlyContinue
