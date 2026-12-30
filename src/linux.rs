@@ -256,7 +256,7 @@ impl Desk for Linux {
 impl Host for Linux {
     fn features(&mut self) -> Vec<&'static str> {
         let shell = self.shell::<_, ShellFocus>("Focus", &()).is_some();
-        let mut f = vec![];
+        let mut f = vec!["wake"];
         if shell {
             f.push("apps");
             f.push("library");

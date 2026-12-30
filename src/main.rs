@@ -16,6 +16,7 @@ mod touch;
 #[cfg(any(windows, test))]
 mod tray;
 mod typing;
+mod wake;
 
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]

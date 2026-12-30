@@ -347,7 +347,7 @@ fn put_back(n: i64, mut p: WINDOWPLACEMENT) {
 impl Host for Windows {
     fn features(&mut self) -> Vec<&'static str> {
         let mut f = vec!["apps", "library", "fill", "unfolded", "quit", "windows", "front-windows", "minimize", "desktop", "desktop-shot",
-            "frame", "pan", "move", "move-full", "resize", "split", "split-apps", "snap-front", "remote", "open-url", "take-file"];
+            "frame", "pan", "move", "move-full", "resize", "split", "split-apps", "snap-front", "remote", "open-url", "take-file", "wake"];
         if taskbar().is_some() {
             f.extend(["dock", "dock-while", "pinned"]);
         }

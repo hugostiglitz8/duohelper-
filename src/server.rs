@@ -62,6 +62,8 @@
 //!                    {"cmd":"open-url","url":"https://..","n":1}  a link shared on the phone: in the browser
 //!                    {"cmd":"file","id":"a1","name":"x.pdf","size":123}  a file shared there comes, see share.rs; then its
 //!                          pieces {"cmd":"file","id":"a1","at":0,"data":"<base64>"}, or {"cmd":"file","id":"a1","stop":true}
+//!                    {"cmd":"wake","macs":["02:00:5e:10:00:01"],"n":1}  wake another computer on this network, see wake.rs;
+//!                          "macs" in `hello` are this one's own, for when it sleeps itself
 //!   helper -> phone  {"type":"hello","features":["apps","library","fill","dock","dock-while","focus","fit","unfolded"]}
 //!                    {"type":"taken","by":"iPhone"}  another device took over
 //!                    {"type":"apps","front":"<id>","apps":[{"id":..,"name":..}]}
@@ -839,6 +841,7 @@ impl<H: Host> Server<H> {
                 let ok = url.is_some_and(|u| self.host.open_shared(u));
                 Some(json!({"type": "open-url", "ok": ok, "n": v["n"]}))
             }
+            Some("wake") => Some(json!({"type": "wake", "ok": crate::wake::wake(v), "n": v["n"]})),
             Some("file") => {
                 // Only asked for as it begins, not for every piece.
                 let folder = v["data"].is_null().then(|| self.host.downloads()).flatten();
@@ -1148,7 +1151,7 @@ impl<H: Host> Server<H> {
                 features.retain(|f| *f != "fit");
             }
             if c.features != features {
-                c.send(json!({"type": "hello", "features": features}));
+                c.send(json!({"type": "hello", "features": features, "macs": crate::wake::own()}));
                 c.features = features;
             }
             if c.remote && c.locked != Some(locked) {
@@ -1317,6 +1320,24 @@ mod tests {
         let host = Fake(log.clone());
         std::thread::spawn(move || run_on(l, || host, || true));
         (port, log)
+    }
+
+    #[test]
+    fn waking_others() {
+        let (port, _) = start();
+        let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut r = BufReader::new(c.try_clone().unwrap());
+        writeln!(c, r#"{{"duo":1,"remote":true}}"#).unwrap();
+        writeln!(c, r#"{{"cmd":"wake","macs":["nonsense"],"n":3}}"#).unwrap();
+        let mut next = |what: &str| loop {
+            let m = read_json(&mut r, MAX_TEXT).unwrap();
+            if m["type"] == what {
+                return m;
+            }
+        };
+        assert!(next("hello")["macs"].is_array());
+        assert_eq!(next("wake"), json!({"type": "wake", "ok": false, "n": 3}));
     }
 
     #[test]

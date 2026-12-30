@@ -62,7 +62,7 @@ keep = PROC(proc)
 c = Class(proc=keep, inst=k.GetModuleHandleW(None), back=g.CreateSolidBrush(0x806040), name="TestMixer")
 u.RegisterClassW(ctypes.byref(c))
 if what == "wide":
-    h = u.CreateWindowExW(0, "TestMixer", "Test Mixer", 0x96020000, 20, 60, 1425, 620, None, None, None, None)
+    h = u.CreateWindowExW(0, "TestMixer", "Test Mixer", 0x96020000, 20, 60, 1425, int((sys.argv + ["", ""])[2] or 620), None, None, None, None)
 elif what == "flash":
     class Flash(ctypes.Structure):
         _fields_ = [("size", t.UINT), ("h", t.HWND), ("flags", t.DWORD), ("count", t.UINT), ("time", t.DWORD)]
