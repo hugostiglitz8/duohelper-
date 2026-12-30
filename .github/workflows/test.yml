@@ -128,6 +128,9 @@ jobs:
       - name: Windows that don't fit, icons by the clock, a menu in a menu
         if: success() || failure()
         run: python windows/fits.py
+      - name: Links and files from the phone
+        if: success() || failure()
+        run: python windows/share.py
       - name: Borrow another program's virtual monitor
         if: success() || failure()
         run: python windows/borrowed.py

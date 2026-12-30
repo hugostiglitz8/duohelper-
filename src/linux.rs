@@ -284,6 +284,9 @@ impl Host for Linux {
         if self.sound.0 {
             f.push("mic");
         }
+        if self.downloads().is_some() {
+            f.extend(["open-url", "take-file"]);
+        }
         if self.x11 && xrandr::query().is_ok_and(|o| !o.is_empty()) {
             f.push("fit");
         }
@@ -342,6 +345,27 @@ impl Host for Linux {
 
     fn open(&mut self, id: &str) {
         let _: Option<()> = self.shell("Open", &id);
+    }
+
+    fn downloads(&mut self) -> Option<PathBuf> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        // Its name is in the user's language.
+        let said = Command::new("xdg-user-dir").arg("DOWNLOAD").output().ok();
+        let said = said.map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
+        Some(said.filter(|p| p.is_absolute() && *p != home).unwrap_or_else(|| home.join("Downloads")))
+    }
+
+    fn open_shared(&mut self, what: &str) -> bool {
+        match Command::new("xdg-open").arg(what).spawn() {
+            Ok(mut c) => {
+                std::thread::spawn(move || c.wait());
+                true
+            }
+            Err(e) => {
+                eprintln!("duohelper: xdg-open: {e}");
+                false
+            }
+        }
     }
 
     fn fill(&mut self) -> Option<bool> {

@@ -6,6 +6,7 @@ mod desk;
 mod menus;
 mod remote;
 mod server;
+mod share;
 #[cfg(any(windows, test))]
 mod taskbar;
 #[cfg(any(windows, test))]

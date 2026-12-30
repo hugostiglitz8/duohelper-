@@ -59,6 +59,9 @@
 //!                    {"cmd":"extras"}              the icons by the clock, with their menus
 //!                    {"cmd":"extra","app":"<id>","n":0}  click one; with "path" and "title": an item in its menu;
 //!                                                   "right":true  a right click; "close":true  never mind the menu
+//!                    {"cmd":"open-url","url":"https://..","n":1}  a link shared on the phone: in the browser
+//!                    {"cmd":"file","id":"a1","name":"x.pdf","size":123}  a file shared there comes, see share.rs; then its
+//!                          pieces {"cmd":"file","id":"a1","at":0,"data":"<base64>"}, or {"cmd":"file","id":"a1","stop":true}
 //!   helper -> phone  {"type":"hello","features":["apps","library","fill","dock","dock-while","focus","fit","unfolded"]}
 //!                    {"type":"taken","by":"iPhone"}  another device took over
 //!                    {"type":"apps","front":"<id>","apps":[{"id":..,"name":..}]}
@@ -97,6 +100,9 @@
 //!                    {"type":"snapped","n":12,"to":"left","rest":[0.5,0,0.5,1],"taken":false}  and it has
 //!                    {"type":"front-frame","n":12,"at":[..],"clear":[[..]],"behind":true,"can":["close","min","full","resize"],"dock":"left","pair":true}
 //!                                                   the front window, if it doesn't fill the screen; else n 0
+//!                    {"type":"open-url","ok":true,"n":1}
+//!                    {"type":"file","id":"a1","ok":true,"got":123}  at the end also "done":true, "name" in Downloads and
+//!                          "opened" (false: only saved); not ok: "why"
 //!
 //! `hello` is sent again if the features change (for example after unlocking).
 
@@ -324,6 +330,14 @@ pub trait Host {
     fn remote(&mut self, _act: crate::remote::Act) {}
     /// The fingers on it, as real ones: see touch.rs.
     fn touch(&mut self, _m: Value) {}
+    /// Where files from the phone go.
+    fn downloads(&mut self) -> Option<std::path::PathBuf> {
+        None
+    }
+    /// A web address or a file from share.rs, in the app that is meant for it.
+    fn open_shared(&mut self, _what: &str) -> bool {
+        false
+    }
     /// The phone's microphone is the computer's input, or no longer.
     fn microphone(&mut self, _on: bool) {}
     /// What it hears: 24 kHz, mono, 16 bit.
@@ -378,6 +392,8 @@ struct Client {
     /// None: it hasn't said yet, or is too old to.
     unfolded: Option<bool>,
     dark: Option<bool>,
+    /// A file that is on its way from it.
+    taking: Option<crate::share::Taking>,
 }
 
 impl Client {
@@ -566,7 +582,7 @@ impl<H: Host> Server<H> {
                     locked: None,
                     monitor: hello["monitor"] == true,
                     taken: false,
-                    unfolded: None, dark: None,
+                    unfolded: None, dark: None, taking: None,
                 };
                 self.takes_turn(&mut c, hello["takes"] == true);
                 self.clients.insert(id, c);
@@ -817,6 +833,22 @@ impl<H: Host> Server<H> {
                     self.host.open(want);
                 }
                 None
+            }
+            Some("open-url") => {
+                let url = v["url"].as_str().filter(|u| crate::share::web_address(u));
+                let ok = url.is_some_and(|u| self.host.open_shared(u));
+                Some(json!({"type": "open-url", "ok": ok, "n": v["n"]}))
+            }
+            Some("file") => {
+                // Only asked for as it begins, not for every piece.
+                let folder = v["data"].is_null().then(|| self.host.downloads()).flatten();
+                let Some(c) = self.clients.get_mut(&id) else { return };
+                let (mut m, saved) = crate::share::file(&mut c.taking, folder, v);
+                if let Some(path) = saved {
+                    let path = path.to_string_lossy();
+                    m["opened"] = json!(!crate::share::only_saved(&path) && self.host.open_shared(&path));
+                }
+                Some(m)
             }
             Some("fill") => {
                 let full = self.host.fill();
@@ -1251,6 +1283,14 @@ mod tests {
         fn fits_computers(&mut self) -> bool {
             false
         }
+        fn downloads(&mut self) -> Option<std::path::PathBuf> {
+            Some(std::env::temp_dir().join(format!("duohelper-server-{}", std::process::id())))
+        }
+        fn open_shared(&mut self, what: &str) -> bool {
+            let what = what.rsplit(['/', '\\']).next().unwrap();
+            self.0.lock().unwrap().push(format!("shared {what}"));
+            true
+        }
         fn follow(&mut self, p: Posture) {
             let p = format!("{p:?}");
             let mut log = self.0.lock().unwrap();
@@ -1277,6 +1317,34 @@ mod tests {
         let host = Fake(log.clone());
         std::thread::spawn(move || run_on(l, || host, || true));
         (port, log)
+    }
+
+    #[test]
+    fn shared_things() {
+        let (port, log) = start();
+        let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut r = BufReader::new(c.try_clone().unwrap());
+        writeln!(c, r#"{{"duo":1}}"#).unwrap();
+        let mut say = |v: Value| {
+            writeln!(c, "{v}").unwrap();
+            loop {
+                let m = read_json(&mut r, MAX_TEXT).unwrap();
+                if m["type"] == v["cmd"] {
+                    return m;
+                }
+            }
+        };
+        assert_eq!(say(json!({"cmd": "open-url", "url": "https://a.example/b", "n": 4})), json!({"type": "open-url", "ok": true, "n": 4}));
+        assert_eq!(say(json!({"cmd": "open-url", "url": "file:///x", "n": 5}))["ok"], false);
+        for (name, opened) in [("x.pdf", true), ("x.exe", false)] {
+            assert_eq!(say(json!({"cmd": "file", "id": "a", "name": name, "size": 2}))["got"], 0);
+            let m = say(json!({"cmd": "file", "id": "a", "at": 0, "data": "aGk="}));
+            assert_eq!((&m["done"], &m["name"], &m["opened"]), (&json!(true), &json!(name), &json!(opened)));
+        }
+        let did: Vec<_> = log.lock().unwrap().iter().filter(|l| l.starts_with("shared")).cloned().collect();
+        assert_eq!(did, ["shared b", "shared x.pdf"]);
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("duohelper-server-{}", std::process::id())));
     }
 
     #[test]

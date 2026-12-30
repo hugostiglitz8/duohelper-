@@ -347,7 +347,7 @@ fn put_back(n: i64, mut p: WINDOWPLACEMENT) {
 impl Host for Windows {
     fn features(&mut self) -> Vec<&'static str> {
         let mut f = vec!["apps", "library", "fill", "unfolded", "quit", "windows", "front-windows", "minimize", "desktop", "desktop-shot",
-            "frame", "pan", "move", "move-full", "resize", "split", "split-apps", "snap-front", "remote"];
+            "frame", "pan", "move", "move-full", "resize", "split", "split-apps", "snap-front", "remote", "open-url", "take-file"];
         if taskbar().is_some() {
             f.extend(["dock", "dock-while", "pinned"]);
         }
@@ -454,6 +454,29 @@ impl Host for Windows {
         if let Err(e) = start(id) {
             eprintln!("duohelper: can't open {id}: {e}");
         }
+    }
+
+    fn downloads(&mut self) -> Option<std::path::PathBuf> {
+        unsafe {
+            let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+            let s = p.to_string().ok();
+            CoTaskMemFree(Some(p.0.cast()));
+            s.map(Into::into)
+        }
+    }
+
+    fn open_shared(&mut self, what: &str) -> bool {
+        if !crate::share::web_address(what) {
+            // Windows knows more kinds that can do harm than share.rs, and would ask
+            // on the computer first, while we wait.
+            let kind = std::path::Path::new(what).extension().unwrap_or_default().to_string_lossy();
+            if unsafe { AssocIsDangerous(&HSTRING::from(format!(".{kind}"))) }.as_bool() {
+                return false;
+            }
+        }
+        send(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }]);
+        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        start(what).map_err(|e| eprintln!("duohelper: can't open what was shared: {e}")).is_ok()
     }
 
     /// Maximizing is what dragging a window to the top does. Windows remembers
