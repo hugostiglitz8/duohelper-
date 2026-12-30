@@ -26,7 +26,7 @@ jobs:
           Start-Sleep 3
       - run: python windows/fixed.py
       - if: always()
-        run: python windows/bar.py
+        run: python windows/bar.py try
       - if: always()
         shell: powershell
         run: Get-Content "$env:LOCALAPPDATA\DuoHelper.log" -ErrorAction SilentlyContinue

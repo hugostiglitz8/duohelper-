@@ -272,7 +272,11 @@ impl Windows {
         let Some((r, screen)) = one_size(h) else { return };
         if r != screen.0 {
             let size = (f64::from(r.right - r.left) / screen.1, f64::from(r.bottom - r.top) / screen.1);
-            self.one_size.insert(h.0 as isize, size);
+            // Not a few pixels more with every turn.
+            let near = |s: &(f64, f64)| (s.0 - size.0).abs() < 4.0 && (s.1 - size.1).abs() < 4.0;
+            if !self.one_size.get(&(h.0 as isize)).is_some_and(near) {
+                self.one_size.insert(h.0 as isize, size);
+            }
         }
     }
 
@@ -283,18 +287,20 @@ impl Windows {
     fn keep_size(&mut self, h: HWND) {
         let Some((r, (screen, scale))) = one_size(h) else { return };
         let n = h.0 as isize;
-        if !self.one_size.contains_key(&n) {
+        // Windows and the app move it as well while the screen changes.
+        let changing = self.fit_at.is_some_and(|t| t.elapsed() < Duration::from_millis(2500));
+        if !changing && !self.one_size.contains_key(&n) {
             self.note_size(h);
         }
         let Some(&(w, h_)) = self.one_size.get(&n) else { return };
-        let blown = r == screen;
+        // The scaling follows the size, so then it isn't as big as the screen any more.
+        let off = |now: i32, own: f64| (f64::from(now) - own * scale).abs() > 4.0 * scale;
+        let blown = r == screen || changing && (off(r.right - r.left, w) || off(r.bottom - r.top, h_));
         let (w, h_) = if blown {
             ((w * scale).round() as i32, (h_ * scale).round() as i32)
         } else {
             (r.right - r.left, r.bottom - r.top)
         };
-        // Windows and the app move it as well while the screen changes.
-        let changing = self.fit_at.is_some_and(|t| t.elapsed() < Duration::from_millis(2500));
         let begins = self.posture == Posture::Folded && (changing || self.middle.get(&n) != Some(&screen));
         if !blown && !begins {
             return;
@@ -632,7 +638,9 @@ impl Host for Windows {
                 }
             }
         }
-        screens::fit(w & !1, h & !1)
+        let done = screens::fit(w & !1, h & !1);
+        self.fit_at = Some(Instant::now());
+        done
     }
 
     fn unfit(&mut self) -> Result<(), String> {

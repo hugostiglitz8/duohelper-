@@ -41,13 +41,13 @@ for tall in (620, 720, 1100):
         x, y, ww, hh = a = at(); s = screen()
         print("  ", s, a, p.last.get("front-frame"))
         first = first or (ww, hh)
-        check("keeps its size", (ww, hh), first)
+        check("keeps its size", abs(ww - first[0]) < 8 and abs(hh - first[1]) < 8, True)
         check("in the middle", (abs(x + ww / 2 - s[0] / 2) < 4, abs(y + hh / 2 - s[1] / 2) < 4), (True, True))
         check("has a frame, with something behind it", (p.last["front-frame"]["n"] != 0, p.last["front-frame"].get("behind")), (True, True))
         r = p.ask("move", begin=True); p.send(cmd="move", end=True)
         check("can be moved", r["ok"], True)
     shot(f"fixed-{tall}")
-    p.s.close()
+    p.ask("windows"); p.send(cmd="unfit"); time.sleep(1); p.s.close()
     end = time.time() + 40
     while screen() != home and time.time() < end:
         time.sleep(.5)
