@@ -78,7 +78,7 @@ pub fn new() -> Linux {
     };
     let typist = typist(fields.clone());
     let menus = reader(move || Some(menus::LinuxMenus { fields: fields()?, open: None, back: vec![], others: Default::default() }));
-    let mut l = Linux { session, a11y: focus, x11, tells_gnome: None, photographer: photographer(), typist, menus, seen_shell: false, sound: (false, None), mic: None, text };
+    let mut l = Linux { session, a11y: focus, x11, tells_gnome: None, photographer: photographer(), typist, menus, seen_shell: false, sound: (false, None), mic: None, text, dark: (None, None) };
     // We may have been killed while a phone was there.
     l.follow(Posture::Away);
     scale::tidy();
@@ -101,6 +101,8 @@ pub struct Linux {
     mic: Option<mic::Mic>,
     /// Whether it can look into text fields and menus.
     text: bool,
+    /// Whether the desktop is dark, and when to look again.
+    dark: (Option<bool>, Option<Instant>),
 }
 
 type ShellFocus = (i32, bool, bool, (i32, i32), (i32, i32, i32, i32));
@@ -125,24 +127,49 @@ impl Linux {
         }
     }
 
-    /// Two pixels to a point, as the phone's own screen nearly has, with everything
-    /// drawn twice as big. GNOME looks at this setting when the screen changes,
-    /// and only then, so it is ours for a moment only.
-    fn fit_sharp(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
-        let _: i32 = self.shell("Scale", &())?;
-        let normal = scale::borrow()?;
-        let got = xrandr::fit(w * 2, h * 2);
-        let mut big = false;
-        for _ in 0..if got.is_ok() { 30 } else { 0 } {
-            std::thread::sleep(Duration::from_millis(100));
-            big = self.shell("Scale", &()) == Some(2);
-            if big {
+    /// `k` pixels to a point, with everything drawn that much bigger: two, as the
+    /// phone's own screen nearly has. GNOME looks at this setting when the screen
+    /// changes, and only then, so it is ours for a moment only.
+    ///
+    /// GNOME itself says how big it draws, not our extension: that is off while the
+    /// screen is locked, and a phone often comes just then.
+    ///
+    /// `busy`: it has only just changed something itself. Then it can see the new
+    /// screen before the setting, or still tell the old number.
+    fn fit_drawn(&self, w: u32, h: u32, k: u32, busy: bool) -> Option<(u32, u32)> {
+        let c = self.session.as_ref()?;
+        mutter::drawn(c)?;
+        let normal = scale::borrow(k)?;
+        let right = || {
+            std::thread::sleep(Duration::from_millis(if busy { 300 } else { 0 }));
+            within(1000, || mutter::drawn(c) == Some(k as i32))
+        };
+        let mut got = xrandr::fit(w * k, h * k);
+        let mut right_now = got.is_ok() && right();
+        for _ in 0..2 {
+            if right_now || got.is_err() {
                 break;
             }
+            // Only another size makes it look again.
+            xrandr::nudge(w * k, h * k + 2);
+            std::thread::sleep(Duration::from_millis(200));
+            got = xrandr::fit(w * k, h * k);
+            right_now = got.is_ok() && right();
         }
         scale::give_back(&normal);
-        got.ok().filter(|_| big)
+        if !right_now {
+            eprintln!("duohelper: {k} pixels to a point didn't work: {got:?}, drawn {:?} times as big", mutter::drawn(c));
+        }
+        got.ok().filter(|_| right_now)
     }
+}
+
+/// Whether it comes true in that many milliseconds.
+fn within(ms: u64, mut what: impl FnMut() -> bool) -> bool {
+    (0..=ms / 100).any(|i| {
+        std::thread::sleep(Duration::from_millis(if i == 0 { 0 } else { 100 }));
+        what()
+    })
 }
 
 fn state_folder() -> Option<PathBuf> {
@@ -542,19 +569,33 @@ impl Host for Linux {
         Some(state_folder()?.join("duohelper-dock"))
     }
 
+    /// Ubuntu's "Dark" style. Only asked while a phone is there.
+    fn dark(&mut self) -> Option<bool> {
+        if self.dark.1.is_none_or(|t| Instant::now() >= t) {
+            let out = Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "color-scheme"]).output();
+            let said = out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim() == "'prefer-dark'");
+            let wait = if said.is_some() { 3 } else { 600 };
+            self.dark = (said, Some(Instant::now() + Duration::from_secs(wait)));
+        }
+        self.dark.0
+    }
+
     fn fit(&mut self, w: u32, h: u32) -> Result<(u32, u32), String> {
         if !self.x11 {
             return Err("only possible in an X11 session".into());
         }
         let _: Option<()> = self.shell("Remember", &());
         let (w, h) = (w & !1, h & !1);
-        let done = self.fit_sharp(w, h);
-        done.map_or_else(|| xrandr::fit(w, h), Ok)
+        let busy = self.session.as_ref().is_some_and(mutter::pause);
+        self.fit_drawn(w, h, 2, busy).or_else(|| self.fit_drawn(w, h, 1, busy)).map_or_else(|| xrandr::fit(w, h), Ok)
     }
 
     fn unfit(&mut self) -> Result<(), String> {
         if self.x11 {
             xrandr::restore()?;
+            if let Some(c) = &self.session {
+                mutter::resume(c);
+            }
             let _: Option<()> = self.shell("Home", &());
         }
         Ok(())
@@ -985,13 +1026,13 @@ mod scale {
         let _ = Command::new("gsettings").arg("set").args(KEY).arg(to).status();
     }
 
-    /// Makes it 2 and says what it was.
-    pub fn borrow() -> Option<String> {
+    /// Makes it `k` and says what it was.
+    pub fn borrow(k: u32) -> Option<String> {
         let out = Command::new("gsettings").arg("get").args(KEY).output().ok().filter(|o| o.status.success())?;
         // "uint32 0"
         let was = String::from_utf8(out.stdout).ok()?.split_whitespace().last()?.to_string();
         std::fs::write(note()?, &was).ok()?;
-        set("2");
+        set(&k.to_string());
         Some(was)
     }
 
@@ -1004,6 +1045,126 @@ mod scale {
     pub fn tidy() {
         if let Some(was) = note().and_then(|n| std::fs::read_to_string(n).ok()) {
             give_back(was.trim());
+        }
+    }
+}
+
+// -------------------------------------------------------------------- mutter
+
+/// GNOME's own view of its screens, and Ubuntu's "Fractional Scaling" in it (125 %,
+/// 150 %; X11 only). With that on, GNOME works out how big to draw from how the
+/// picture is stretched, and takes the phone's odd shape for a scale: four times as
+/// big, also after the phone has gone. So it is off while a phone is there.
+mod mutter {
+    use super::*;
+    use zbus::zvariant::Value;
+
+    type Spec = (String, String, String, String);
+    type Mode = (String, i32, i32, f64, f64, Vec<f64>, HashMap<String, OwnedValue>);
+    type Monitor = (Spec, Vec<Mode>, HashMap<String, OwnedValue>);
+    type Logical = (i32, i32, f64, u32, bool, Vec<Spec>, HashMap<String, OwnedValue>);
+    type State = (u32, Vec<Monitor>, Vec<Logical>, HashMap<String, OwnedValue>);
+    /// x, y, scale, rotation, main one, and its monitors by connector and mode.
+    type Screen = (i32, i32, f64, u32, bool, Vec<(String, String)>);
+
+    const TO: &str = "org.gnome.Mutter.DisplayConfig";
+    const PATH: &str = "/org/gnome/Mutter/DisplayConfig";
+    const KEY: [&str; 2] = ["org.gnome.mutter", "experimental-features"];
+    const FEATURE: &str = "x11-randr-fractional-scaling";
+    /// Layout mode "drawn twice as big, then shrunk".
+    const SHRUNK: u32 = 3;
+
+    fn state(c: &Connection) -> Option<State> {
+        call(c, TO, PATH, TO, "GetCurrentState", &()).ok()
+    }
+
+    /// How many times as big everything is drawn.
+    pub fn drawn(c: &Connection) -> Option<i32> {
+        state(c)?.3.get("legacy-ui-scaling-factor")?.try_into().ok()
+    }
+
+    fn shrunk(s: &State) -> bool {
+        s.3.get("layout-mode").and_then(|v| u32::try_from(v).ok()) == Some(SHRUNK)
+    }
+
+    /// In the state folder, because the setting outlives the login session.
+    fn note() -> Option<PathBuf> {
+        Some(state_folder()?.join("duohelper-fractional"))
+    }
+
+    fn screens(s: &State) -> Vec<Screen> {
+        let mode = |spec: &Spec| {
+            let m = s.1.iter().find(|m| m.0 == *spec)?;
+            let is = |m: &&Mode| m.6.get("is-current").and_then(|v| bool::try_from(v).ok()) == Some(true);
+            Some((spec.0.clone(), m.1.iter().find(is)?.0.clone()))
+        };
+        s.2.iter().map(|l| (l.0, l.1, l.2, l.3, l.4, l.5.iter().filter_map(mode).collect())).collect()
+    }
+
+    fn set(features: &str) {
+        let _ = Command::new("gsettings").arg("set").args(KEY).arg(features).status();
+    }
+
+    /// The setting's list without that one, as gsettings writes it.
+    pub fn without(features: &str) -> String {
+        let list = features.trim_start_matches("@as ").trim_matches(['[', ']']);
+        let left: Vec<&str> = list.split(',').map(str::trim)
+            .filter(|f| !f.is_empty() && f.trim_matches(['\'', '"']) != FEATURE).collect();
+        format!("[{}]", left.join(", "))
+    }
+
+    /// Before the screen becomes the phone's. Whether there was something to do.
+    pub fn pause(c: &Connection) -> bool {
+        let Some(s) = state(c).filter(shrunk) else { return false };
+        let out = Command::new("gsettings").arg("get").args(KEY).output().ok().filter(|o| o.status.success());
+        let (Some(out), Some(note)) = (out, note()) else { return false };
+        let was = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        // One that is there already is from before the phone.
+        if !note.exists() && std::fs::write(note, serde_json::json!([was, screens(&s)]).to_string()).is_err() {
+            return false;
+        }
+        set(&without(&was));
+        if !within(3000, || state(c).is_some_and(|s| !shrunk(&s))) {
+            eprintln!("duohelper: GNOME kept its fractional scaling");
+        }
+        // It changes the screen once more by itself.
+        std::thread::sleep(Duration::from_millis(500));
+        true
+    }
+
+    /// The normal screens are back: with the scale they had.
+    pub fn resume(c: &Connection) {
+        let Some(note) = note() else { return };
+        let Ok(text) = std::fs::read_to_string(&note) else { return };
+        if let Ok((was, screens)) = serde_json::from_str::<(String, Vec<Screen>)>(&text) {
+            set(&was);
+            within(3000, || state(c).as_ref().is_some_and(shrunk));
+            if let Err(e) = apply(c, &screens) {
+                eprintln!("duohelper: the screen's own scale didn't come back: {e}");
+            }
+        }
+        let _ = std::fs::remove_file(note);
+    }
+
+    fn apply(c: &Connection, screens: &[Screen]) -> Result<(), String> {
+        let now = state(c).ok_or("GNOME doesn't answer")?;
+        let none = HashMap::<String, Value>::new;
+        let screens: Vec<_> = screens.iter().map(|(x, y, scale, turned, main, monitors)| {
+            (*x, *y, *scale, *turned, *main, monitors.iter().map(|(name, mode)| (name, mode, none())).collect::<Vec<_>>())
+        }).collect();
+        // 1: until the next change. What the user chose for good is saved already.
+        let how = HashMap::from([("layout-mode", Value::from(SHRUNK))]);
+        call::<_, ()>(c, TO, PATH, TO, "ApplyMonitorsConfig", &(now.0, 1u32, screens, how)).map_err(|e| e.to_string())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn takes_only_the_fractional_scaling_out() {
+            let w = super::without;
+            assert_eq!(w("['x11-randr-fractional-scaling']"), "[]");
+            assert_eq!(w("['a', 'x11-randr-fractional-scaling', 'b-c']"), "['a', 'b-c']");
+            assert_eq!(w("@as []"), "[]");
         }
     }
 }
@@ -1167,6 +1328,11 @@ mod xrandr {
         }
         let got = query()?;
         got.first().map(|o| (o.w, o.h)).ok_or("the screen went away".into())
+    }
+
+    /// Any other size for a moment.
+    pub fn nudge(w: u32, h: u32) {
+        let _ = query().and_then(|now| run(&fit_args(&now, ["--scale-from", &format!("{w}x{h}")])));
     }
 
     pub fn restore() -> Result<(), String> {

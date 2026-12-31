@@ -181,7 +181,8 @@ check("a remote", "remote" in r.last["hello"]["features"] and r.read("locked")["
 place = lambda: eval(shell("Focus").replace("true", "1").replace("false", "0"))[3]
 x, y = place()
 wx, wy, ww, wh = front()[2]
-r.send(cmd="input", k="move", x=wx + ww / 2 - x, y=wy + wh / 2 - y); time.sleep(.3)
+by = eval(shell("Scale"))[0]  # it moves in points
+r.send(cmd="input", k="move", x=(wx + ww / 2 - x) / by, y=(wy + wh / 2 - y) / by); time.sleep(.3)
 check("the pointer goes there", near(place(), (wx + ww / 2, wy + wh / 2), 2), True)
 r.send(cmd="input", k="click", b=0); time.sleep(.3)
 r.send(cmd="input", k="text", text="wörld 👍"); time.sleep(1.5)
