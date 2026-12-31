@@ -37,6 +37,11 @@ fn end_menus() -> bool {
     any
 }
 
+fn menu_of(h: HWND) -> Option<isize> {
+    const MN_GETHMENU: u32 = 0x1E1;
+    tell_menu(h, MN_GETHMENU, 0).map(|m| m as isize).filter(|m| *m != 0)
+}
+
 fn tell_menu(h: HWND, m: u32, w: usize) -> Option<usize> {
     let mut out = 0;
     let r = unsafe { SendMessageTimeoutW(h, m, WPARAM(w), LPARAM(0), SMTO_ABORTIFHUNG, 300, Some(&mut out)) };
@@ -514,9 +519,9 @@ impl WindowsMenus {
     }
 
     /// The phone shows this menu itself, so the real one waits below the screen.
-    fn aside(&self) {
+    fn aside(&self, rows: Rows) -> Rows {
         if !self.below {
-            return;
+            return rows;
         }
         let foot = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN) };
         for h in desk::all().into_iter().filter(|&h| classic_menu(h)) {
@@ -526,37 +531,32 @@ impl WindowsMenus {
                 let _ = unsafe { SetWindowPos(h, None, r.left, foot + 40, 0, 0, flags) };
             }
         }
+        std::thread::sleep(Duration::from_millis(60));
+        // Where a row is belongs to what Windows knows it by.
+        let titles = |r: &Rows| r.iter().map(|r| r.title.clone()).collect::<Vec<_>>();
+        self.open_now().into_iter().map(|m| m.1).find(|r| titles(r) == titles(&rows)).unwrap_or(rows)
     }
 
-    /// Where a row is in a menu below the screen, which no pointer reaches. It
-    /// gets chosen there, as with the arrow keys.
+    /// Chooses a row of a menu below the screen, which no pointer reaches, as with
+    /// the arrow keys. Its menu.
     fn choose(&self, c: &Control, title: &str) -> Option<HWND> {
-        const MN_GETHMENU: u32 = 0x1E1;
         const MN_CLOSEHIERARCHY: u32 = 0x1E4;
         const MN_SELECTITEM: u32 = 0x1E5;
-        eprintln!("duohelper: choose {title}, below {}, open {}", self.below, desk::all().into_iter().filter(|&h| classic_menu(h)).count());
-        for h in desk::all().into_iter().filter(|&h| self.below && classic_menu(h)) {
-            let Ok(el) = (unsafe { self.uia.ElementFromHandle(h) }) else { continue };
-            let rows = self.rows(&el);
-            for r in &rows { eprintln!("duohelper: row {} {}", r.title, matches!(&r.id, Id::Ui(o) if o == c)); }
-            let Some(at) = rows.iter().position(|r| matches!(&r.id, Id::Ui(o) if o == c)) else { continue };
-            eprintln!("duohelper: at {at}, menu {:?}", tell_menu(h, MN_GETHMENU, 0));
-            let m = HMENU(tell_menu(h, MN_GETHMENU, 0)? as *mut _);
-            let n = unsafe { GetMenuItemCount(Some(m)) }.max(0) as u32;
-            eprintln!("duohelper: choosing {at} of {} in {n}", rows.len());
-            // One without a text isn't in our rows.
-            let at = if n as usize == rows.len() {
-                at as u32
-            } else {
-                (0..n).find(|&i| classic_row(0, m.0 as isize, i).is_some_and(|r| r.title == title))?
-            };
-            // A menu open inside this one would get the keys.
-            tell_menu(h, MN_CLOSEHIERARCHY, 0)?;
-            tell_menu(h, MN_SELECTITEM, at as usize)?;
-            std::thread::sleep(Duration::from_millis(60));
-            return Some(h);
+        if !self.below {
+            return None;
         }
-        None
+        let open: Vec<(HWND, Rows)> = desk::all().into_iter().filter(|&h| classic_menu(h))
+            .filter_map(|h| Some((h, self.rows(&unsafe { self.uia.ElementFromHandle(h) }.ok()?)))).collect();
+        let same = |r: &Row<Id>| matches!(&r.id, Id::Ui(o) if o == c);
+        let (h, _) = open.iter().find(|m| m.1.iter().any(same)).or_else(|| open.iter().find(|m| m.1.iter().any(|r| r.title == title)))?;
+        let m = menu_of(*h)?;
+        let n = unsafe { GetMenuItemCount(Some(HMENU(m as *mut _))) }.max(0) as u32;
+        let at = (0..n).find(|&i| classic_row(0, m, i).is_some_and(|r| r.title == title && r.on))?;
+        // A menu open inside this one would get the keys.
+        tell_menu(*h, MN_CLOSEHIERARCHY, 0)?;
+        tell_menu(*h, MN_SELECTITEM, at as usize)?;
+        std::thread::sleep(Duration::from_millis(60));
+        Some(*h)
     }
 
     fn program(&self) -> String {
@@ -609,8 +609,7 @@ impl Menus for WindowsMenus {
         if Self::expanded(&c.el) {
             if let Some(rows) = self.from_row(c, &before, true) {
                 self.open = true;
-                self.aside();
-                return Some((rows, true));
+                return Some((self.aside(rows), true));
             }
         }
         const MN_OPENHIERARCHY: u32 = 0x1E3;
@@ -626,15 +625,13 @@ impl Menus for WindowsMenus {
             std::thread::sleep(Duration::from_millis(30));
             if let Some(rows) = self.from_row(c, &before, start.elapsed() > Duration::from_millis(900)) {
                 self.open = true;
-                self.aside();
-                return Some((rows, true));
+                return Some((self.aside(rows), true));
             }
             // Or below the row itself.
             let rows = self.rows(&c.el);
             if rows.iter().any(|r| !r.title.is_empty()) {
                 self.open = true;
-                self.aside();
-                return Some((rows, true));
+                return Some((self.aside(rows), true));
             }
         }
         if !before.is_empty() {
@@ -790,11 +787,15 @@ impl Menus for WindowsMenus {
                 let rows = self.rows(&new.el);
                 if !rows.is_empty() {
                     self.open = true;
-                    if matches!(icon.id, Id::Icon(_)) && unsafe { new.el.CurrentNativeWindowHandle() }.is_ok_and(|h| classic_menu(h)) {
+                    if matches!(icon.id, Id::Icon(_)) && unsafe { new.el.CurrentNativeWindowHandle() }.is_ok_and(|h| classic_menu(h) && {
+                        let own = menu_of(h).map(|m| classic_rows(0, m)).unwrap_or_default();
+                        // Else its app draws them, and only the pointer can choose.
+                        self.below = rows.iter().all(|r| own.iter().any(|o| o.title == r.title));
+                        true
+                    }) {
                         // The phone has it now. Its app, not Windows, keeps it open.
                         self.shut();
-                        self.below = true;
-                        self.aside();
+                        return (true, self.aside(rows));
                     }
                     return (true, rows);
                 }
