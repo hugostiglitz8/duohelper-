@@ -540,6 +540,7 @@ impl WindowsMenus {
             let Some(at) = rows.iter().position(|r| matches!(&r.id, Id::Ui(o) if o == c)) else { continue };
             let m = HMENU(tell_menu(h, MN_GETHMENU, 0)? as *mut _);
             let n = unsafe { GetMenuItemCount(Some(m)) }.max(0) as u32;
+            eprintln!("duohelper: choosing {at} of {} in {n}", rows.len());
             // One without a text isn't in our rows.
             let at = if n as usize == rows.len() {
                 at as u32
