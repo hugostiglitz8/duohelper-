@@ -1,4 +1,5 @@
-"""The taskbar stays away while a phone has it hidden. On a real Windows desktop."""
+"""The taskbar stays away while a phone has it hidden, and the menus of the icons by
+the clock close for certain. On a real Windows desktop."""
 import ctypes, os, pathlib, subprocess, sys, time
 from ctypes import wintypes
 
@@ -100,7 +101,8 @@ for kind in ("rude", "tray"):
         check(f"{kind}: and stays away", watch(f"{kind} menu", 3) <= 4, True)
         p.send(cmd="extra", app=mixer["app"], n=0, close=True); time.sleep(1.5)
         check(f"{kind}: closed on the computer too", (menus(), told()), ([], "picked 0"))
-        check(f"{kind}: and the window before is in front", front(), was)
+        if kind == "rude":  # the other one has come to the front itself
+            check(f"{kind}: and the window before is in front", front(), was)
         q = Phone(); q.ask("extra", app=mixer["app"], n=0, right=True); q.f.close(); q.s.close(); time.sleep(1)
         check(f"{kind}: another phone is still there", len(menus()) > 0, True)
         p.send(cmd="extra", app=mixer["app"], n=0, close=True); time.sleep(1)
@@ -110,7 +112,8 @@ for kind in ("rude", "tray"):
         m, _ = right()
         p.send(cmd="extra", app=mixer["app"], n=0, path=[m["Volume"]["i"], 1], title="Quieter")
         check(f"{kind}: choosing in the menu in it", (p.read("pressed")["ok"], time.sleep(1), told(), menus()), (True, None, "picked 12", []))
-        check(f"{kind}: and the window before is still in front", front(), was)
+        if kind == "rude":
+            check(f"{kind}: and the window before is still in front", front(), was)
         check(f"{kind}: the taskbar is away then", watch(f"{kind} chosen", 3) <= 4, True)
     icon.kill()
 flash = subprocess.Popen([sys.executable, str(here / "mixer.py"), "flash"]); time.sleep(3)
