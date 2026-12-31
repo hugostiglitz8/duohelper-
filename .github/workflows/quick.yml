@@ -30,6 +30,8 @@ jobs:
       - if: always()
         run: python windows/bar.py kill
       - if: always()
+        run: Stop-Process -Name python, notepad -Force -ErrorAction SilentlyContinue
+      - if: always()
         run: python windows/fits.py
       - if: always()
         shell: powershell

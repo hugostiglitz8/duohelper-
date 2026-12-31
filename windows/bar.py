@@ -82,7 +82,8 @@ for kind in ("rude", "tray"):
     log = pathlib.Path(os.environ["TEMP"], f"{kind}.txt"); log.write_text("")
     told = lambda: log.read_text().strip().split("\n")[-1]
     icon = subprocess.Popen([sys.executable, str(here / "mixer.py"), kind, str(log)]); time.sleep(3)
-    print("   in front:", front()); p.send(cmd="window", n=other["n"]); time.sleep(1)
+    b = ctypes.create_unicode_buffer(200); u.GetWindowTextW(wintypes.HWND(u.GetForegroundWindow()), b, 200)
+    print("   in front:", front(), b.value); p.send(cmd="window", n=other["n"]); time.sleep(1)
     was = front(); check(f"{kind}: the Notepad is in front", was, "Notepad")
     mixer = next((i for i in p.ask("extras")["items"] if i["name"].startswith("Test mixer")), None)
     check(f"{kind}: its icon", bool(mixer), True)

@@ -532,6 +532,7 @@ impl WindowsMenus {
     /// gets chosen there, as with the arrow keys.
     fn choose(&self, c: &Control, title: &str) -> Option<HWND> {
         const MN_GETHMENU: u32 = 0x1E1;
+        const MN_CLOSEHIERARCHY: u32 = 0x1E4;
         const MN_SELECTITEM: u32 = 0x1E5;
         for h in desk::all().into_iter().filter(|&h| self.below && classic_menu(h)) {
             let Ok(el) = (unsafe { self.uia.ElementFromHandle(h) }) else { continue };
@@ -545,6 +546,8 @@ impl WindowsMenus {
             } else {
                 (0..n).find(|&i| classic_row(0, m.0 as isize, i).is_some_and(|r| r.title == title))?
             };
+            // A menu open inside this one would get the keys.
+            tell_menu(h, MN_CLOSEHIERARCHY, 0)?;
             tell_menu(h, MN_SELECTITEM, at as usize)?;
             std::thread::sleep(Duration::from_millis(60));
             return Some(h);
