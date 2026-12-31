@@ -23,7 +23,8 @@ fn classic_menu(h: HWND) -> bool {
 
 /// Some apps open the menu of their icon without coming to the front. Then no key
 /// reaches it and no click beside it closes it, so we tell the app.
-fn end_menus() {
+fn end_menus() -> bool {
+    let mut any = false;
     let front = unsafe { GetWindowThreadProcessId(GetForegroundWindow(), None) };
     for h in desk::all().into_iter().filter(|&h| classic_menu(h)) {
         let thread = unsafe { GetWindowThreadProcessId(h, None) };
@@ -31,8 +32,15 @@ fn end_menus() {
         if thread == front || unsafe { GetGUIThreadInfo(thread, &mut i) }.is_err() || i.hwndMenuOwner.is_invalid() {
             continue;
         }
-        unsafe { SendMessageTimeoutW(i.hwndMenuOwner, WM_CANCELMODE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 300, None) };
+        any |= tell_menu(i.hwndMenuOwner, WM_CANCELMODE, 0).is_some();
     }
+    any
+}
+
+fn tell_menu(h: HWND, m: u32, w: usize) -> Option<usize> {
+    let mut out = 0;
+    let r = unsafe { SendMessageTimeoutW(h, m, WPARAM(w), LPARAM(0), SMTO_ABORTIFHUNG, 300, Some(&mut out)) };
+    (r.0 != 0).then_some(out)
 }
 
 #[derive(Clone)]
@@ -489,18 +497,20 @@ impl WindowsMenus {
     fn leave_icons(&mut self) {
         let from = self.from.take();
         let ours = || ["Shell_TrayWnd", "TopLevelWindowForOverflowXamlIsland"].contains(&&class_name(unsafe { GetForegroundWindow() })[..]);
-        if !ours() {
-            return;
-        }
-        self.escape();
-        // The flyout takes a moment to go, and gives way to the taskbar.
-        for _ in 0..5 {
-            std::thread::sleep(Duration::from_millis(100));
+        // The flyout goes with that. No Escape at first: it may go by itself just
+        // now, and then the window before would get the key.
+        for i in 0..6 {
             if let Some(h) = from.filter(|_| ours() || unsafe { GetForegroundWindow() }.is_invalid()) {
                 send(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }]);
                 let _ = unsafe { SetForegroundWindow(window(h)) };
             }
+            if !ours() && i > 1 {
+                return;
+            }
+            // It takes a moment to go, and gives way to the taskbar.
+            std::thread::sleep(Duration::from_millis(80));
         }
+        self.escape();
     }
 
     /// The phone shows this menu itself, so the real one waits below the screen.
@@ -516,6 +526,30 @@ impl WindowsMenus {
                 let _ = unsafe { SetWindowPos(h, None, r.left, foot + 40, 0, 0, flags) };
             }
         }
+    }
+
+    /// Where a row is in a menu below the screen, which no pointer reaches. It
+    /// gets chosen there, as with the arrow keys.
+    fn choose(&self, c: &Control, title: &str) -> Option<HWND> {
+        const MN_GETHMENU: u32 = 0x1E1;
+        const MN_SELECTITEM: u32 = 0x1E5;
+        for h in desk::all().into_iter().filter(|&h| self.below && classic_menu(h)) {
+            let Ok(el) = (unsafe { self.uia.ElementFromHandle(h) }) else { continue };
+            let rows = self.rows(&el);
+            let Some(at) = rows.iter().position(|r| matches!(&r.id, Id::Ui(o) if o == c)) else { continue };
+            let m = HMENU(tell_menu(h, MN_GETHMENU, 0)? as *mut _);
+            let n = unsafe { GetMenuItemCount(Some(m)) }.max(0) as u32;
+            // One without a text isn't in our rows.
+            let at = if n as usize == rows.len() {
+                at as u32
+            } else {
+                (0..n).find(|&i| classic_row(0, m.0 as isize, i).is_some_and(|r| r.title == title))?
+            };
+            tell_menu(h, MN_SELECTITEM, at as usize)?;
+            std::thread::sleep(Duration::from_millis(60));
+            return Some(h);
+        }
+        None
     }
 
     fn program(&self) -> String {
@@ -572,7 +606,9 @@ impl Menus for WindowsMenus {
                 return Some((rows, true));
             }
         }
-        if !self.expand(&c.el) {
+        const MN_OPENHIERARCHY: u32 = 0x1E3;
+        let chosen = self.choose(c, &row.title).and_then(|h| tell_menu(h, MN_OPENHIERARCHY, 0));
+        if chosen.is_none() && !self.expand(&c.el) {
             eprintln!("duohelper: a menu in a menu can't be opened");
             return None;
         }
@@ -614,7 +650,10 @@ impl Menus for WindowsMenus {
             Id::Ui(c) => {
                 let name = unsafe { c.el.CurrentName() }.map(|n| split(&n.to_string()).0).unwrap_or_default();
                 let on = unsafe { c.el.CurrentIsEnabled() }.map_or(true, |b| b.as_bool());
-                let ok = name == row.title && on && self.act(&c.el);
+                let enter = |h| unsafe {
+                    PostMessageW(Some(h), WM_KEYDOWN, WPARAM(VK_RETURN.0 as usize), LPARAM(1)).is_ok()
+                };
+                let ok = name == row.title && on && self.choose(c, &name).map_or_else(|| self.act(&c.el), enter);
                 self.open &= !ok;
                 self.below &= !ok;
                 ok
@@ -652,7 +691,9 @@ impl Menus for WindowsMenus {
         if !std::mem::take(&mut self.open) {
             return;
         }
-        end_menus();
+        if end_menus() {
+            std::thread::sleep(Duration::from_millis(150));
+        }
         // One for each menu in a menu.
         for _ in 0..4 {
             if self.all_open().is_empty() {

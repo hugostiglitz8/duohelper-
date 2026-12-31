@@ -82,7 +82,8 @@ for kind in ("rude", "tray"):
     log = pathlib.Path(os.environ["TEMP"], f"{kind}.txt"); log.write_text("")
     told = lambda: log.read_text().strip().split("\n")[-1]
     icon = subprocess.Popen([sys.executable, str(here / "mixer.py"), kind, str(log)]); time.sleep(3)
-    was = front()
+    print("   in front:", front()); p.send(cmd="window", n=other["n"]); time.sleep(1)
+    was = front(); check(f"{kind}: the Notepad is in front", was, "Notepad")
     mixer = next((i for i in p.ask("extras")["items"] if i["name"].startswith("Test mixer")), None)
     check(f"{kind}: its icon", bool(mixer), True)
     if mixer:
@@ -108,6 +109,7 @@ for kind in ("rude", "tray"):
         m, _ = right()
         p.send(cmd="extra", app=mixer["app"], n=0, path=[m["Volume"]["i"], 1], title="Quieter")
         check(f"{kind}: choosing in the menu in it", (p.read("pressed")["ok"], time.sleep(1), told(), menus()), (True, None, "picked 12", []))
+        check(f"{kind}: and the window before is still in front", front(), was)
         check(f"{kind}: the taskbar is away then", watch(f"{kind} chosen", 3) <= 4, True)
     icon.kill()
 flash = subprocess.Popen([sys.executable, str(here / "mixer.py"), "flash"]); time.sleep(3)
