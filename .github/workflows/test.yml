@@ -124,7 +124,7 @@ jobs:
           $yes = "$(python ask.py)"
           Set-ItemProperty $key ImagePath $was
           Write-Host "RustDesk's service: $was"; Write-Host "python: $no"; Write-Host "in RustDesk's place: $yes"
-          if ($no -match 'hello' -or $yes -notmatch 'hello') { throw 'the wrong one got an answer' }
+          if ($no -match 'features' -or $yes -notmatch 'features') { throw 'the wrong one got an answer' }
           # The tests below are the phone themselves.
           New-Item "$env:ProgramFiles\DuoHelper\any-caller" -ItemType File | Out-Null
           exit 0
