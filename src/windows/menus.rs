@@ -534,10 +534,13 @@ impl WindowsMenus {
         const MN_GETHMENU: u32 = 0x1E1;
         const MN_CLOSEHIERARCHY: u32 = 0x1E4;
         const MN_SELECTITEM: u32 = 0x1E5;
+        eprintln!("duohelper: choose {title}, below {}, open {}", self.below, desk::all().into_iter().filter(|&h| classic_menu(h)).count());
         for h in desk::all().into_iter().filter(|&h| self.below && classic_menu(h)) {
             let Ok(el) = (unsafe { self.uia.ElementFromHandle(h) }) else { continue };
             let rows = self.rows(&el);
+            for r in &rows { eprintln!("duohelper: row {} {}", r.title, matches!(&r.id, Id::Ui(o) if o == c)); }
             let Some(at) = rows.iter().position(|r| matches!(&r.id, Id::Ui(o) if o == c)) else { continue };
+            eprintln!("duohelper: at {at}, menu {:?}", tell_menu(h, MN_GETHMENU, 0));
             let m = HMENU(tell_menu(h, MN_GETHMENU, 0)? as *mut _);
             let n = unsafe { GetMenuItemCount(Some(m)) }.max(0) as u32;
             eprintln!("duohelper: choosing {at} of {} in {n}", rows.len());
