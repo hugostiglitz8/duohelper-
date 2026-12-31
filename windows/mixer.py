@@ -1,6 +1,7 @@
 """Two windows for the tests. "wide": as some mixers have it, no title bar, one size, and
 it knows nothing of scaling. "tray": an icon by the clock with a menu, which writes
-down what happened to it. "flash": it wants attention once it is behind others."""
+down what happened to it; "rude": its menu doesn't bring it to the front, as with
+Voicemeeter, so no key and no click beside it closes that. "flash": it wants attention once it is behind others."""
 import ctypes, ctypes.wintypes as t, sys
 
 u, k, shell, g = ctypes.windll.user32, ctypes.windll.kernel32, ctypes.windll.shell32, ctypes.windll.gdi32
@@ -42,7 +43,9 @@ def menu(h):
     u.AppendMenuW(sub, 0, 11, "Louder"); u.AppendMenuW(sub, 0, 12, "Quieter")
     m = u.CreatePopupMenu()
     u.AppendMenuW(m, 0, 1, "Show the mixer"); u.AppendMenuW(m, 0x10, sub, "Volume"); u.AppendMenuW(m, 0x800, 0, None); u.AppendMenuW(m, 0, 2, "Restart")
-    p = t.POINT(); u.GetCursorPos(ctypes.byref(p)); u.SetForegroundWindow(h)
+    p = t.POINT(); u.GetCursorPos(ctypes.byref(p))
+    if what != "rude":
+        u.SetForegroundWindow(h)
     note("picked %d" % u.TrackPopupMenu(m, 0x100, p.x, p.y, 0, h, None))
 
 

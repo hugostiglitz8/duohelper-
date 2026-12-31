@@ -607,6 +607,10 @@ impl<H: Host> Server<H> {
             }
             Event::Closed(id) => {
                 let gone = self.clients.remove(&id);
+                if self.clients.is_empty() {
+                    // Nor a menu stay open that only the phone showed.
+                    self.host.menus(json!({"cmd": "extra", "close": true}), Box::new(|_| {}));
+                }
                 // Nothing it pressed may stay so.
                 for b in gone.iter().flat_map(|c| &c.holds) {
                     self.host.remote(Act::Button(*b, false));

@@ -16,6 +16,25 @@ pub fn bar_wanted() -> bool {
     BAR_WANTED.lock().unwrap().is_some_and(|t| Instant::now() < t)
 }
 
+/// An open menu of the old kind.
+fn classic_menu(h: HWND) -> bool {
+    unsafe { IsWindowVisible(h) }.as_bool() && class_name(h) == "#32768"
+}
+
+/// Some apps open the menu of their icon without coming to the front. Then no key
+/// reaches it and no click beside it closes it, so we tell the app.
+fn end_menus() {
+    let front = unsafe { GetWindowThreadProcessId(GetForegroundWindow(), None) };
+    for h in desk::all().into_iter().filter(|&h| classic_menu(h)) {
+        let thread = unsafe { GetWindowThreadProcessId(h, None) };
+        let mut i = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        if thread == front || unsafe { GetGUIThreadInfo(thread, &mut i) }.is_err() || i.hwndMenuOwner.is_invalid() {
+            continue;
+        }
+        unsafe { SendMessageTimeoutW(i.hwndMenuOwner, WM_CANCELMODE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 300, None) };
+    }
+}
+
 #[derive(Clone)]
 pub enum Id {
     /// Its window, menu, and place in it.
@@ -74,6 +93,8 @@ pub struct WindowsMenus {
     system: Vec<(String, String)>,
     /// What was in front before we went to the taskbar.
     from: Option<i64>,
+    /// The phone shows an icon's menu, and the real one is below the screen.
+    below: bool,
 }
 
 /// "&Save\tCtrl+S"
@@ -159,7 +180,7 @@ fn classic_press(h: i64, menu: isize, i: u32) -> bool {
 impl WindowsMenus {
     pub fn start() -> Option<WindowsMenus> {
         let fields = WindowsFields::start()?;
-        Some(WindowsMenus { uia: automation()?, fields, open: false, others: HashSet::new(), system: vec![], from: None })
+        Some(WindowsMenus { uia: automation()?, fields, open: false, others: HashSet::new(), system: vec![], from: None, below: false })
     }
 
     /// With everything we ask of a row, all at once.
@@ -460,6 +481,12 @@ impl WindowsMenus {
 
     /// Closes what is behind the arrow, if that is still open. Whoever was in front is there again, unless something came.
     fn shut(&mut self) {
+        self.leave_icons();
+        *BAR_WANTED.lock().unwrap() = None;
+        put_bar_away();
+    }
+
+    fn leave_icons(&mut self) {
         let from = self.from.take();
         let ours = || ["Shell_TrayWnd", "TopLevelWindowForOverflowXamlIsland"].contains(&&class_name(unsafe { GetForegroundWindow() })[..]);
         if !ours() {
@@ -472,6 +499,21 @@ impl WindowsMenus {
             if let Some(h) = from.filter(|_| ours() || unsafe { GetForegroundWindow() }.is_invalid()) {
                 send(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }]);
                 let _ = unsafe { SetForegroundWindow(window(h)) };
+            }
+        }
+    }
+
+    /// The phone shows this menu itself, so the real one waits below the screen.
+    fn aside(&self) {
+        if !self.below {
+            return;
+        }
+        let foot = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN) };
+        for h in desk::all().into_iter().filter(|&h| classic_menu(h)) {
+            let mut r = RECT::default();
+            if unsafe { GetWindowRect(h, &mut r) }.is_ok() {
+                let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+                let _ = unsafe { SetWindowPos(h, None, r.left, foot + 40, 0, 0, flags) };
             }
         }
     }
@@ -526,6 +568,7 @@ impl Menus for WindowsMenus {
         if Self::expanded(&c.el) {
             if let Some(rows) = self.from_row(c, &before, true) {
                 self.open = true;
+                self.aside();
                 return Some((rows, true));
             }
         }
@@ -540,12 +583,14 @@ impl Menus for WindowsMenus {
             std::thread::sleep(Duration::from_millis(30));
             if let Some(rows) = self.from_row(c, &before, start.elapsed() > Duration::from_millis(900)) {
                 self.open = true;
+                self.aside();
                 return Some((rows, true));
             }
             // Or below the row itself.
             let rows = self.rows(&c.el);
             if rows.iter().any(|r| !r.title.is_empty()) {
                 self.open = true;
+                self.aside();
                 return Some((rows, true));
             }
         }
@@ -571,6 +616,7 @@ impl Menus for WindowsMenus {
                 let on = unsafe { c.el.CurrentIsEnabled() }.map_or(true, |b| b.as_bool());
                 let ok = name == row.title && on && self.act(&c.el);
                 self.open &= !ok;
+                self.below &= !ok;
                 ok
             }
             Id::Own(n, what) => unsafe {
@@ -602,9 +648,11 @@ impl Menus for WindowsMenus {
     }
 
     fn close(&mut self) {
+        self.below = false;
         if !std::mem::take(&mut self.open) {
             return;
         }
+        end_menus();
         // One for each menu in a menu.
         for _ in 0..4 {
             if self.all_open().is_empty() {
@@ -671,6 +719,7 @@ impl Menus for WindowsMenus {
     }
 
     fn click(&mut self, icon: &Row<Id>, right: bool) -> (bool, Rows) {
+        self.below = false;
         let before = self.all_open();
         self.from = app_in_front().map(number);
         let ok = match &icon.id {
@@ -693,6 +742,12 @@ impl Menus for WindowsMenus {
                 let rows = self.rows(&new.el);
                 if !rows.is_empty() {
                     self.open = true;
+                    if matches!(icon.id, Id::Icon(_)) && unsafe { new.el.CurrentNativeWindowHandle() }.is_ok_and(|h| classic_menu(h)) {
+                        // The phone has it now. Its app, not Windows, keeps it open.
+                        self.shut();
+                        self.below = true;
+                        self.aside();
+                    }
                     return (true, rows);
                 }
             }

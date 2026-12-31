@@ -391,6 +391,18 @@ fn show_bar() {
     }
 }
 
+/// When a phone last had the taskbar hidden for as long as it is there.
+static BAR_GUARDED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Its icons have done their work: not half a second later.
+fn put_bar_away() {
+    if BAR_GUARDED.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+        if let Some(b) = taskbar() {
+            let _ = unsafe { ShowWindow(b.hWnd, SW_HIDE) };
+        }
+    }
+}
+
 fn to_desktop() {
     if let Ok(h) = unsafe { FindWindowW(w!("Progman"), None) } {
         let _ = unsafe { SetForegroundWindow(h) };
@@ -851,6 +863,7 @@ impl Host for Windows {
     /// Windows shows a hidden taskbar for as long as an app there wants attention,
     /// or while it has the front.
     fn dock_stays_away(&mut self) {
+        *BAR_GUARDED.lock().unwrap() = Some(Instant::now());
         let Some(bar) = taskbar().filter(|b| unsafe { IsWindowVisible(b.hWnd) }.as_bool()) else { return };
         let mut r = RECT::default();
         if unsafe { GetWindowRect(bar.hWnd, &mut r) }.is_err() {
@@ -1642,7 +1655,8 @@ mod screens {
             reload_driver();
             // The virtual monitor goes away for a moment and comes back.
             let start = Instant::now();
-            while start.elapsed() < Duration::from_secs(4) {
+            // Another program's driver we don't start anew, so it gets more time.
+            while start.elapsed() < Duration::from_secs(if ours() { 4 } else { 8 }) {
                 std::thread::sleep(Duration::from_millis(250));
                 if show(w, h) == Ok((w, h)) {
                     return Ok((w, h));
