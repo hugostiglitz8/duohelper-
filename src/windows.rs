@@ -1152,6 +1152,12 @@ fn app_id(h: HWND) -> Option<String> {
         }
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
+        program_of(pid)
+    }
+}
+
+pub fn program_of(pid: u32) -> Option<String> {
+    unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;

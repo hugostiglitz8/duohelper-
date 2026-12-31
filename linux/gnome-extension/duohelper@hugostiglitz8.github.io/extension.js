@@ -174,7 +174,7 @@ export default class DuoHelperExtension extends Extension {
         // The phone may have left while the computer was locked.
         if (homes && this._screenIs(homes.screen))
             this.Home();
-        this._impl = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
+        this._impl = Gio.DBusExportedObject.wrapJSObject(IFACE, this._onlyForHelper());
         this._impl.export(Gio.DBus.session, PATH);
         this._owner = Gio.bus_own_name_on_connection(
             Gio.DBus.session, NAME, Gio.BusNameOwnerFlags.NONE, null, null);
@@ -198,6 +198,56 @@ export default class DuoHelperExtension extends Extension {
         this._impl.unexport();
         this._impl = null;
         this._system = null;
+    }
+
+    // What this does isn't for every program on the bus: only for our helper,
+    // where its installer puts it. (`any-caller` beside it: see caller.rs.)
+    _onlyForHelper() {
+        const known = new Map(); // by the name on the bus, which nobody gets twice
+        const bin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin']);
+        const allowed = sender => {
+            if (GLib.file_test(`${bin}/any-caller`, GLib.FileTest.EXISTS))
+                return true;
+            if (!known.has(sender)) {
+                let exe = '';
+                try {
+                    const [pid] = Gio.DBus.session.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
+                        'org.freedesktop.DBus', 'GetConnectionUnixProcessID', new GLib.Variant('(s)', [sender]),
+                        null, Gio.DBusCallFlags.NONE, 1000, null).deepUnpack();
+                    // An update replaces it while the old one still runs.
+                    exe = GLib.file_read_link(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, '');
+                } catch {
+                    // It has gone already.
+                }
+                known.set(sender, exe === `${bin}/duohelper`);
+                if (!known.get(sender))
+                    console.warn(`DuoHelper: not our helper, so not answered: ${exe}`);
+            }
+            return known.get(sender);
+        };
+        const guard = {};
+        for (const m of Gio.DBusNodeInfo.new_for_xml(IFACE).interfaces[0].methods) {
+            const out = m.out_args.map(a => a.signature);
+            guard[`${m.name}Async`] = (args, call) => {
+                try {
+                    if (!allowed(call.get_sender())) {
+                        call.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied', 'Only for DuoHelper');
+                        return;
+                    }
+                    if (!this[m.name]) {
+                        this[`${m.name}Async`](args, call); // answers by itself
+                        return;
+                    }
+                    const got = this[m.name](...args);
+                    call.return_value(out.length
+                        ? new GLib.Variant(`(${out.join('')})`, out.length === 1 ? [got] : got) : null);
+                } catch (e) {
+                    console.error(e);
+                    call.return_dbus_error('org.gnome.gjs.JSError.Error', `${e.message}`);
+                }
+            };
+        }
+        return guard;
     }
 
     // Most recently used first. (Also programs without a .desktop file, which
@@ -294,14 +344,29 @@ export default class DuoHelperExtension extends Extension {
         const s = this._dock();
         if (!s)
             return;
-        s.set_boolean('dock-fixed', !hide);
+        // What the user had, on the disk: we may not be the one to put it back.
+        const note = GLib.build_filenamev([GLib.get_user_state_dir(), 'duohelper-dock-was.json']);
+        const keys = ['autohide', 'intellihide'];
         if (hide) {
+            if (!GLib.file_test(note, GLib.FileTest.EXISTS)) {
+                GLib.mkdir_with_parents(GLib.get_user_state_dir(), 0o700);
+                GLib.file_set_contents(note, JSON.stringify(
+                    Object.fromEntries(keys.map(k => [k, s.get_user_value(k)?.unpack() ?? null]))));
+            }
             // Always, not only when a window is in its way.
             s.set_boolean('autohide', true);
             s.set_boolean('intellihide', false);
-        } else {
-            s.reset('autohide');
-            s.reset('intellihide');
+        }
+        s.set_boolean('dock-fixed', !hide);
+        if (!hide && GLib.file_test(note, GLib.FileTest.EXISTS)) {
+            let had = {};
+            try {
+                had = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(note)[1]));
+            } catch (e) {
+                console.error(e);
+            }
+            keys.forEach(k => typeof had[k] === 'boolean' ? s.set_boolean(k, had[k]) : s.reset(k));
+            GLib.unlink(note);
         }
     }
 
@@ -679,7 +744,8 @@ export default class DuoHelperExtension extends Extension {
             return;
         }
         const has = clipboard.get_mimetypes(St.ClipboardType.CLIPBOARD);
-        const kind = ['image/png', 'text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain'].find(m => has.includes(m));
+        // Copied files first: as text they are only their names.
+        const kind = ['x-special/gnome-copied-files', 'image/png', 'text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain'].find(m => has.includes(m));
         const then = had => {
             this._pasted = {};
             put();

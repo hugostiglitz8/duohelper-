@@ -50,14 +50,16 @@ jobs:
           gsettings get org.gnome.shell enabled-extensions | grep duohelper
           systemctl --user is-active duohelper
           systemctl --user --no-pager status duohelper
-          python3 - <<'PY'
-          import socket
-          s = socket.create_connection(("127.0.0.1", 47653), 5)
-          s.sendall(b'{"duo":1}\n')
-          hello = s.recv(200)
-          print(hello)
-          assert b'"hello"' in hello
-          PY
+          # Only RustDesk gets an answer (caller.rs), whose place this one takes for a moment.
+          sudo apt-get install -yq netcat-openbsd
+          ask() { printf '{"duo":1}\n' | timeout 6 "$1" 127.0.0.1 47653 || true; }
+          [ -z "$(ask /usr/bin/nc)" ]
+          sudo mv /usr/share/rustdesk/rustdesk /tmp/rustdesk.real
+          sudo cp "$(readlink -f /usr/bin/nc)" /usr/share/rustdesk/rustdesk
+          ask /usr/share/rustdesk/rustdesk | grep '"hello"' | cut -c1-200
+          sudo mv /tmp/rustdesk.real /usr/share/rustdesk/rustdesk
+          # The tests below are the phone themselves.
+          touch ~/.local/bin/any-caller
       - uses: actions/checkout@v4
         with:
           path: repo
@@ -99,6 +101,33 @@ jobs:
           .\DuoHelper-Windows\install.ps1
           Start-Sleep 3
           & "$env:ProgramFiles\DuoHelper\duohelper.exe" --check | Write-Host
+          if (Get-ChildItem Cert:\LocalMachine\TrustedPublisher | Where-Object Thumbprint -eq '3CF8CF26D8BA266C3A483AB7D26D4A818E317D76') { throw 'still trusted' }
+          icacls C:\VirtualDisplayDriver
+      - name: Only RustDesk gets an answer
+        shell: powershell
+        run: |
+          # Python isn't RustDesk, unless the service says that RustDesk is there.
+          Set-Content ask.py @'
+          import socket
+          s = socket.create_connection(("127.0.0.1", 47653), 5)
+          s.settimeout(6)
+          s.sendall(b'{"duo":1}\n')
+          try:
+              print(s.recv(150))
+          except OSError as e:
+              print("nothing", e)
+          '@
+          $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\RustDesk'
+          $was = (Get-ItemProperty $key).ImagePath
+          $no = "$(python ask.py)"
+          Set-ItemProperty $key ImagePath ('"' + (python -c 'import sys; print(sys.executable)') + '" --service')
+          $yes = "$(python ask.py)"
+          Set-ItemProperty $key ImagePath $was
+          Write-Host "RustDesk's service: $was"; Write-Host "python: $no"; Write-Host "in RustDesk's place: $yes"
+          if ($no -match 'hello' -or $yes -notmatch 'hello') { throw 'the wrong one got an answer' }
+          # The tests below are the phone themselves.
+          New-Item "$env:ProgramFiles\DuoHelper\any-caller" -ItemType File | Out-Null
+          exit 0
       - name: The dock and the toolbars
         run: python windows/taskbar.py
       - name: The icon by the clock
@@ -152,6 +181,7 @@ jobs:
           .\DuoHelper-Windows\install.ps1 -Uninstall
           if (Get-Process duohelper -ErrorAction SilentlyContinue) { throw 'still running' }
           if (Get-PnpDevice -Class Display | Where-Object { $_.HardwareID -contains 'Root\MttVDD' }) { throw 'our monitor is still there' }
+          if (Test-Path C:\VirtualDisplayDriver) { throw 'its settings are still there' }
       - name: Logs
         if: always()
         shell: powershell

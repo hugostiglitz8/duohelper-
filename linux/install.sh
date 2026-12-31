@@ -57,7 +57,8 @@ print(r["tag_name"], a["browser_download_url"], a.get("digest") or "none")' <<<"
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; chmod 755 "$tmp"
   deb=$tmp/rustdesk.deb
   wget -q --show-progress -O "$deb" "$url" || die "couldn't download RustDesk. Is the internet working?"
-  [ "$digest" = none ] || echo "${digest#sha256:}  $deb" | sha256sum -c --quiet || die "the RustDesk download is damaged. Try again."
+  [ "$digest" != none ] || die "GitHub has no checksum for RustDesk $tag. Try without --latest."
+  echo "${digest#sha256:}  $deb" | sha256sum -c --quiet || die "the RustDesk download is damaged. Try again."
   sudo apt-get install -y "$deb"
 }
 

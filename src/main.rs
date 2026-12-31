@@ -2,6 +2,7 @@
 //! See README.md for what it does and server.rs for the protocol.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod caller;
 mod desk;
 mod menus;
 mod remote;

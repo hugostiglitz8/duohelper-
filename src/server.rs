@@ -5,7 +5,7 @@
 //! password. Same protocol as DuoDisplay on the Mac (AppSwitcher.swift), plus
 //! `hello`, `focus` and `fit`. One JSON object per line:
 //!
-//!   phone -> helper  {"duo":1}                      first line, or we hang up;
+//!   phone -> helper  {"duo":1}                      first line, and out of RustDesk (caller.rs), or we hang up;
 //!                      "monitor":true  a computer, or a phone on a monitor: only its size counts
 //!                      "remote":true   a phone without a picture: nothing is arranged for it
 //!                      "device":{"id":..,"name":..},"takes":true  see OneDevice
@@ -536,6 +536,10 @@ fn read_client(id: u64, conn: TcpStream, tx: Sender<Event>) {
         let _ = out.shutdown(Shutdown::Both);
         return;
     };
+    if !crate::caller::allowed(&out) {
+        let _ = out.shutdown(Shutdown::Both);
+        return;
+    }
     let _ = lines.get_ref().set_read_timeout(None);
     if tx.send(Event::Open(id, out, first)).is_err() {
         return;

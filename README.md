@@ -27,7 +27,7 @@ The computer side of DuoDesk for Windows and Linux. Its Mac sibling is DuoDispla
 | **An icon by the clock**: hollow while nobody is here, filled while a device is connected; a click says which one | yes (`src/windows/tray.rs`); Windows 11 keeps new icons behind the ^ until the user drags them out | not yet |
 | **Phone-sized screen** | a virtual monitor, the only screen while the phone is connected, with two pixels to a point and 200% scaling | `xrandr` scaling on the real or dummy monitor, also with two pixels to a point, **X11 session only** |
 
-It listens on 127.0.0.1:47653 only. The phone reaches it through a RustDesk tunnel, so nothing is open on the network. The protocol is at the top of `src/server.rs`. The auto keyboard only asks whether the focused control takes text. The text itself is only read when the phone's text editor opens, and never that of a password field.
+It listens on 127.0.0.1:47653 only. The phone reaches it through a RustDesk tunnel, so nothing is open on the network. **Only RustDesk gets an answer** (`src/caller.rs`): on Windows the program of the service "RustDesk" or the one in `Program Files\RustDesk`, on Linux a `rustdesk` where only root can put it (not an AppImage). The log names whoever was refused. To connect yourself, for tests: an empty file `any-caller` beside `duohelper`. The protocol is at the top of `src/server.rs`. The auto keyboard only asks whether the focused control takes text. The text itself is only read when the phone's text editor opens, and never that of a password field.
 
 ## Install
 
@@ -44,7 +44,7 @@ DuoHelper-Linux/install.sh
 
 Then log out and in once, so GNOME loads the extension.
 
-Both install RustDesk (the version in `rustdesk-tested.txt`, never a downgrade) and the helper, and are safe to run again. They download from the projects' own GitHub releases and check the files first.
+Both install RustDesk (the version in `rustdesk-tested.txt`, never a downgrade) and the helper, and are safe to run again. They download from the projects' own GitHub releases and check the files first (checksum, and on Windows who signed them). The signer of the virtual monitor is trusted only while it is installed.
 
 | Windows | Linux | |
 |---|---|---|
@@ -61,7 +61,7 @@ When a newer RustDesk has been tried with DuoDesk, change `rustdesk-tested.txt` 
 - **One device at a time**, as on the Mac: the newest DuoDesk takes over.
 - **A virtual monitor from another program** is only borrowed, a free one before one in use. DuoHelper then saves no layout, never restarts the driver and leaves it there when it is uninstalled. It does add the phone's sizes to `vdd_settings.xml` (the file from before is kept as `vdd_settings.before-duohelper.xml`), and for each new size the driver reloads, so all virtual monitors go away for a moment. Computers can't set the size there, or DuoDesk for Mac would change the main screen. `duohelper --screens` lists the monitors and which one a phone would get. They can be off while nobody is connected: then a Mac with DuoDesk may borrow one as well. With one of them on, a Mac gets the screens as they are.
 - **Sunshine on its usual port** sets the main screen itself. While it streams, a phone that connects gets no screen of its own.
-- **Virtual monitor.** [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) 25.7.23 (MIT, signed through SignPath). Its settings are in `C:\VirtualDisplayDriver`.
+- **Virtual monitor.** [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) 25.7.23 (MIT, signed through SignPath). Its settings are in `C:\VirtualDisplayDriver`, which only administrators can change if DuoHelper made it. A newer driver needs its checksum and signer in `windows/install.ps1`.
 - **Two pixels to a point on Linux.** GNOME reads its `scaling-factor` setting when the screen changes. DuoHelper sets it to 2 just before, and puts it back a moment later. If GNOME doesn't follow within 3 seconds, the phone gets one pixel to a point. A scale chosen by hand in GNOME's display settings may be replaced by GNOME's own choice when the normal screen comes back.
 - **Several Windows users.** Everyone in the Administrators group has a helper, started at sign-in by the scheduled task "DuoHelper". Only the one whose desktop is on screen answers the phone. It runs with administrator rights, or it couldn't switch to windows that have them; apps opened from the App Library are started by the desktop instead.
 - **Wayland.** GNOME offers no way to set a custom screen size there, so the phone sees the normal screen. For the phone-sized one, pick "Ubuntu on Xorg" with the gear at the login screen (Ubuntu 25.10 and later no longer have it). A computer without a monitor needs an HDMI dummy plug.
