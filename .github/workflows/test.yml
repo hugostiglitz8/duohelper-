@@ -169,6 +169,12 @@ jobs:
       - name: The hidden taskbar comes when the pointer asks for it
         if: success() || failure()
         run: python windows/edge.py
+      - name: A bigger screen for a window too big for the phone
+        if: success() || failure()
+        run: python windows/stretch.py
+      - name: What scrolls, and how far it is
+        if: success() || failure()
+        run: python windows/scrolls.py
       - name: Borrow another program's virtual monitor
         if: success() || failure()
         run: python windows/borrowed.py

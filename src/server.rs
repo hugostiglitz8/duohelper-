@@ -55,6 +55,7 @@
 //!                    {"cmd":"mic","on":true}        the phone's microphone is the computer's input until "on":false;
 //!                                                   "pcm":"<base64>"  what it hears: 24 kHz, mono, 16 bit
 //!                    {"cmd":"pinned"}              what is in the taskbar; also told when that changes
+//!                    {"cmd":"scrolls","x":0.5,"y":0.5}  what scrolls there, in parts of the screen, and how far is it?
 //!                    {"cmd":"toolbar","watch":true}  where is the front window's toolbar? Told when that changes, see toolbar.rs
 //!                    {"cmd":"toolbar"}             what is in it; with "id", "i" and "title": press that one
 //!                    {"cmd":"extras"}              the icons by the clock, with their menus
@@ -94,6 +95,8 @@
 //!                    {"type":"look","dark":true}   how the taskbar is
 //!                    {"type":"pinned","apps":[{"id":..,"name":..}]}  from left to right, open ones by their id in "apps"
 //!                    {"type":"pinned-icon","id":"<id>","png":"<base64>"}  of one that isn't open
+//!                    {"type":"scrolls","at":[..],"v":[0.2,0.5],"h":false,"sure":true}  how far it is and the part that
+//!                          shows; false: nothing that way; null, or no "at": can't tell; "sure": nothing in it scrolls by itself
 //!                    {"type":"toolbar-at","n":12,"at":[..],"read":true,"skip":[[..]],"count":9}  no "at": there is none
 //!                    {"type":"toolbar","ok":true,"id":3,"items":[{"i":0,"t":"Back","k":"button","on":true,"at":[..]}]}
 //!                    {"type":"toolbar-press","ok":true}
@@ -331,6 +334,8 @@ pub trait Host {
     fn menus(&mut self, _ask: Value, _answer: crate::typing::OnAnswer) {}
     /// One of the questions in toolbar.rs, in the same way.
     fn toolbar(&mut self, _ask: Value, _answer: crate::typing::OnAnswer) {}
+    /// What scrolls at a place, in parts of the screen. Doesn't wait either.
+    fn scrolls(&mut self, _x: f64, _y: f64, _answer: crate::typing::OnAnswer) {}
     /// The phone as a trackpad and keyboard.
     fn remote(&mut self, _act: crate::remote::Act) {}
     /// The fingers on it, as real ones: see touch.rs.
@@ -1025,6 +1030,14 @@ impl<H: Host> Server<H> {
             Some("toolbar") => {
                 let tx = self.events.clone();
                 self.host.toolbar(v.clone(), Box::new(move |m| {
+                    let _ = tx.send(Event::Ready(id, m));
+                }));
+                None
+            }
+            Some("scrolls") => {
+                let (Some(x), Some(y)) = (v["x"].as_f64(), v["y"].as_f64()) else { return };
+                let tx = self.events.clone();
+                self.host.scrolls(x, y, Box::new(move |m| {
                     let _ = tx.send(Event::Ready(id, m));
                 }));
                 None

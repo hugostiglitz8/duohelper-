@@ -22,6 +22,8 @@ mod menus;
 mod remote;
 #[path = "windows/taskbar.rs"]
 mod taskbar;
+#[path = "windows/scrolls.rs"]
+mod scrolls;
 #[path = "windows/toolbar.rs"]
 mod toolbar;
 #[path = "windows/touch.rs"]
@@ -124,6 +126,7 @@ pub fn new() -> Windows {
         pad: remote::Pad::default(),
         taskbar: taskbar::Taskbar::default(),
         toolbars: crate::toolbar::reader(toolbar::WindowsToolbars::start),
+        scrolls: scrolls::start(),
         touches: touch::start(),
     }
 }
@@ -194,6 +197,7 @@ pub struct Windows {
     pad: remote::Pad,
     taskbar: taskbar::Taskbar,
     toolbars: Sender<(Value, OnAnswer)>,
+    scrolls: Sender<scrolls::Ask>,
     /// None: no real touches here.
     touches: Option<Sender<Value>>,
 }
@@ -472,7 +476,7 @@ impl Host for Windows {
             f.push("touch");
         }
         if self.uia.is_some() {
-            f.extend(["focus", "enter", "escape", "caret", "arrows", "text", "context", "menus", "toolbar"]);
+            f.extend(["focus", "enter", "escape", "caret", "arrows", "text", "context", "menus", "toolbar", "scrolls"]);
             if extras::usable() {
                 f.push("tray");
             }
@@ -818,6 +822,10 @@ impl Host for Windows {
 
     fn toolbar(&mut self, ask: Value, answer: OnAnswer) {
         let _ = self.toolbars.send((ask, answer));
+    }
+
+    fn scrolls(&mut self, x: f64, y: f64, answer: OnAnswer) {
+        let _ = self.scrolls.send((x, y, answer));
     }
 
     fn touch(&mut self, m: Value) {
