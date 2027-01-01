@@ -535,6 +535,10 @@ impl Host for Linux {
         self.shell("Desktop", &only).unwrap_or(false)
     }
 
+    fn leaves_strays(&self) -> bool {
+        true
+    }
+
     fn desk(&mut self) -> Option<(&mut dyn Desk, i32)> {
         let k = if self.x11 { self.shell("Scale", &())? } else { 1 };
         Some((self, k.max(1)))

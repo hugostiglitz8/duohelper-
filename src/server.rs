@@ -323,6 +323,10 @@ pub trait Host {
     fn desktop(&mut self, _only: bool) -> bool {
         false
     }
+    /// On a new screen, one that can't get smaller stays where it was, also beside it.
+    fn leaves_strays(&self) -> bool {
+        false
+    }
     /// For moving the windows about; also says how many pixels a point has.
     fn desk(&mut self) -> Option<(&mut dyn Desk, i32)> {
         None
@@ -703,6 +707,7 @@ impl<H: Host> Server<H> {
         }
         let windows = self.host.windows();
         let front = self.host.front().unwrap_or_default().n;
+        let strays = self.host.leaves_strays();
         let Some((desk, k)) = self.host.desk() else { return };
         self.mover.tick(desk, &windows);
         let Some(room) = desk.room() else { return };
@@ -730,7 +735,7 @@ impl<H: Host> Server<H> {
         if let Some((since, looks)) = self.sized.as_mut().filter(|(t, i)| t.elapsed() >= Duration::from_millis(STEPS[*i])) {
             *looks += 1;
             self.sized = Some((*since, *looks)).filter(|(_, i)| *i < STEPS.len());
-            if let Some(w) = room.windows.iter().find(|w| w.n == front && w.moves && !w.sizes && !w.full) {
+            if let Some(w) = room.windows.iter().find(|w| strays && w.n == front && w.moves && !w.sizes && !w.full) {
                 let to = w.rect.within(room.area);
                 if to != w.rect {
                     desk.place(w.n, to);
