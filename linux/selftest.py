@@ -212,6 +212,16 @@ p.send(cmd="window", app=EDITOR, n=editor); time.sleep(1)
 was = front()[2]
 if "dock-while" in has:
     check("the dock hides for the phone", p.ask("dock", hidden=True, **{"while": True})["hidden"], True)
+if "dock-peek" in has:
+    # Its edge, far from what blinks or has a clock.
+    edge = lambda: subprocess.run(["bash", "-c", '[ -n "$DISPLAY" ] && import -window root -crop 30x200+10+600 rgb:- | md5sum'], capture_output=True).stdout
+    time.sleep(1); away = edge(); p.ask("dock", peek=True); time.sleep(1.5)
+    check("a peek at it: the pointer is at its edge", place()[0], 0)
+    if away:
+        check("and it is there", edge() != away, True)
+    q = Phone(remote=True); q.send(cmd="input", k="move", x=700, y=0); time.sleep(1.5); q.close()
+    if away:
+        check("and away again", edge() == away, True)
 if "fit" in has:
     screen = lambda: subprocess.run("xrandr | grep -o 'current [0-9]* x [0-9]*'", shell=True, capture_output=True, text=True).stdout.split()[1::2]
     before = screen()

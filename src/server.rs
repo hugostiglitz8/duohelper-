@@ -19,6 +19,7 @@
 //!                    {"cmd":"open","id":"<id>"}     an app from the library
 //!                    {"cmd":"fit","w":1003,"h":1426}
 //!                    {"cmd":"fill"}                 front window over the whole desktop, or back
+//!                    {"cmd":"dock","peek":true}  the computer's own one shows until the pointer leaves it, hidden or not
 //!                    {"cmd":"dock"[,"hidden":true]} ask or set: Dock or taskbar hides itself;
 //!                                                   "while":true: only while this phone is there
 //!                    {"cmd":"unfit"}                the normal screens again
@@ -281,6 +282,8 @@ pub trait Host {
     /// Does the Dock or taskbar hide itself? None if there isn't one.
     fn dock_hidden(&mut self) -> Option<bool>;
     fn hide_dock(&mut self, hide: bool);
+    /// Puts the pointer where a hidden one comes, and it comes.
+    fn peek_dock(&mut self) {}
     fn focus(&mut self) -> Focus;
     /// Called ahead of the first tap in an app. Browsers and apps made with one
     /// only start telling what has the focus some time after they are first asked.
@@ -881,6 +884,9 @@ impl<H: Host> Server<H> {
                         }
                     }
                     self.host.hide_dock(hide);
+                }
+                if v["peek"] == true {
+                    self.host.peek_dock();
                 }
                 self.host.dock_hidden().map(|h| json!({"type": "dock", "hidden": h}))
             }

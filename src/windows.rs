@@ -466,7 +466,7 @@ impl Host for Windows {
         let mut f = vec!["apps", "library", "fill", "unfolded", "quit", "windows", "front-windows", "minimize", "desktop", "desktop-shot",
             "frame", "pan", "move", "move-full", "resize", "split", "split-apps", "snap-front", "remote", "open-url", "take-file", "wake"];
         if taskbar().is_some() {
-            f.extend(["dock", "dock-while", "pinned"]);
+            f.extend(["dock", "dock-while", "dock-peek", "pinned"]);
         }
         if self.touches.is_some() {
             f.push("touch");
@@ -864,6 +864,15 @@ impl Host for Windows {
                 }
             }
         }));
+    }
+
+    fn peek_dock(&mut self) {
+        let r = desk::main_screen().1.rcMonitor;
+        let _ = unsafe { SetCursorPos((r.left + r.right) / 2, r.bottom - 1) };
+        (self.bar_edge, self.bar_called) = (true, true);
+        show_bar();
+        // Windows shows it for a mouse that moves, not for a pointer that is there.
+        send(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: 1, dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } } }]);
     }
 
     /// Windows shows a hidden taskbar for as long as an app there wants attention,

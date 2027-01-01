@@ -293,7 +293,7 @@ impl Host for Linux {
                 f.extend(["enter", "escape", "caret", "arrows", "text", "context", "menus", "extras"]);
             }
             if self.dock_hidden().is_some() {
-                f.extend(["dock", "dock-while"]);
+                f.extend(["dock", "dock-while", "dock-peek"]);
             }
         }
         if shell || self.a11y.is_some() {
@@ -407,6 +407,45 @@ impl Host for Linux {
 
     fn hide_dock(&mut self, hide: bool) {
         let _: Option<()> = self.shell("HideDock", &hide);
+    }
+
+    /// Ubuntu's wants to be pushed for, which only a real mouse can do. For a moment
+    /// it is enough to be at its edge.
+    fn peek_dock(&mut self) {
+        const DOCK: &str = "org.gnome.shell.extensions.dash-to-dock";
+        const PUSH: &str = "require-pressure-to-show";
+        let run = |what: &str, rest: &[&str]| {
+            let out = Command::new("gsettings").arg(what).arg(DOCK).args(rest).output().ok().filter(|o| o.status.success())?;
+            Some(String::from_utf8_lossy(&out.stdout).trim().trim_matches('\'').to_string())
+        };
+        let Some(room) = self.room() else { return };
+        let side = run("get", &["dock-position"]).unwrap_or_default();
+        let push = run("get", &[PUSH]).as_deref() == Some("true");
+        if push {
+            run("set", &[PUSH, "false"]);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        // No farther than the edge, and from there to its middle.
+        const FAR: f64 = 20000.0;
+        let (corner, back) = match &side[..] {
+            "LEFT" => ((-FAR, FAR), (0.0, -f64::from(room.screen.h) / 2.0)),
+            "RIGHT" => ((FAR, FAR), (0.0, -f64::from(room.screen.h) / 2.0)),
+            _ => ((-FAR, FAR), (f64::from(room.screen.w) / 2.0, 0.0)),
+        };
+        self.remote(Act::Move(corner.0, corner.1));
+        self.remote(Act::Move(back.0, back.1));
+        if push {
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1200));
+                // What the user had: nothing of their own, or "true".
+                let set = |what: &str, rest: &[&str]| _ = Command::new("gsettings").arg(what).args([DOCK, PUSH]).args(rest).status();
+                set("reset", &[]);
+                let now = Command::new("gsettings").args(["get", DOCK, PUSH]).output();
+                if now.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() != "true") {
+                    set("set", &["true"]);
+                }
+            });
+        }
     }
 
     fn focus(&mut self) -> Focus {
