@@ -33,6 +33,13 @@ impl Rect {
         let h = self.bottom().min(o.bottom()) - self.y.max(o.y);
         if w > 0 && h > 0 { i64::from(w) * i64::from(h) } else { 0 }
     }
+    /// In the middle of `o`, across or down, where it sticks out but would fit.
+    pub fn within(self, o: Rect) -> Rect {
+        let side = |at: i32, size: i32, from: i32, room: i32| {
+            if size <= room && (at < from || at + size > from + room) { from + (room - size) / 2 } else { at }
+        };
+        Rect { x: side(self.x, self.w, o.x, o.w), y: side(self.y, self.h, o.y, o.h), ..self }
+    }
     /// In parts of the screen, as the phone wants it.
     fn part(self, s: Rect) -> Value {
         let p = |v: i32, of: i32| (f64::from(v) / f64::from(of.max(1)) * 1e5).round() / 1e5;
@@ -699,6 +706,17 @@ mod tests {
 
     fn go(m: &mut Mover, d: &mut Fake, v: Value) -> Vec<Value> {
         m.handle(d, &v, 1)
+    }
+
+    #[test]
+    fn a_window_that_sticks_out() {
+        let screen = Rect::new(0, 64, 2912, 1972);
+        assert_eq!(Rect::new(1168, 461, 2850, 1240).within(screen), Rect::new(31, 461, 2850, 1240));
+        assert_eq!(Rect::new(1168, 1900, 1000, 500).within(screen), Rect::new(1168, 800, 1000, 500));
+        // All of it shows, or it is too big for the screen: as it is.
+        for r in [Rect::new(10, 70, 900, 800), Rect::new(-163, 462, 2950, 1240)] {
+            assert_eq!(r.within(screen), r);
+        }
     }
 
     #[test]

@@ -63,7 +63,7 @@ for open_, own, tall in ((False, (700, 1018), 620), (False, (700, 1018), 1100), 
     m = subprocess.Popen([sys.executable, str(here / "mixer.py"), "wide", str(tall)]); time.sleep(1.5)
     n = subprocess.Popen("notepad.exe"); time.sleep(1.5)
     u.SetWindowPos(wintypes.HWND(u.FindWindowW("Notepad", None)), None, 60, 80, 620, 480, 0x14); time.sleep(.5)
-    begun = at("TestMixer"), at("Notepad")
+    begun = at("TestMixer"), at("Notepad"); print("   at first", begun, flush=True)
     p = Phone(); p.send(cmd="posture", open=open_)
     p.ask("dock", hidden=True, **{"while": True})
     fit(*own); time.sleep(6)
@@ -75,8 +75,9 @@ for open_, own, tall in ((False, (700, 1018), 620), (False, (700, 1018), 1100), 
         f, size = frame()
         print("   its frame", f, "points", size)
         mixers = mixers or at("TestMixer")[2:]
+        check("the mixer still has its size", near(at("TestMixer")[2:], mixers), True)
         check("it is in front, and its size is its own", ("full" in f.get("can", []), size is not None), (False, True))
-        want = [o if s <= o else s + 32 for o, s in zip(own, size)]
+        want = [o if s <= o else round(s) + 32 for o, s in zip(own, size)]
         r = fit(*want); check("the bigger screen", r.get("ok") and near((r["w"], r["h"]), [2 * x for x in want], 2), True)
         time.sleep(4)
         x, y, w, h = at("TestMixer"); sw, sh = screen()
@@ -93,16 +94,18 @@ for open_, own, tall in ((False, (700, 1018), 620), (False, (700, 1018), 1100), 
         check("the phone's own screen again", near(screen(), [2 * x for x in own], 2), True)
         check("the other window as it was", near(at("Notepad"), note, 3), True)
         print("   Notepad", at("Notepad"), "mixer", at("TestMixer"))
-        check("the mixer still has its size", near(at("TestMixer")[2:], mixers), True)
         calm("on its own", 3)
     # It closes while the screen is big.
     go("python"); time.sleep(1); fit(*want); time.sleep(3); m.kill(); time.sleep(1); fit(*own); time.sleep(5)
     check("closed there: the other window as it was", near(at("Notepad"), note, 3), True)
     p.ask("dock", hidden=False); p.send(cmd="unfit"); time.sleep(1); p.s.close()
-    end = time.time() + 40
-    while screen() != home and time.time() < end:
-        time.sleep(.5)
-    time.sleep(4)
+    t, last = time.time(), None
+    while time.time() - t < 30 and not (last and last[1] == home and time.time() - since > 4):
+        now = at("Notepad"), screen(), u.IsZoomed(wintypes.HWND(u.FindWindowW("Notepad", None)))
+        if now != last:
+            print("    ", round(time.time() - t, 1), *now); last, since = now, time.time()
+        time.sleep(.05)
+    print("   at first", begun)
     check("the phone is gone, all as before", (screen(), near(at("Notepad"), begun[1], 3)), (home, True))
     subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
 done()

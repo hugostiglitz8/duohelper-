@@ -436,6 +436,9 @@ struct Server<H> {
     front: (String, u32),
     /// The connection whose phone the screen is fitted to.
     fitted_for: Option<u64>,
+    /// When the screen got its size, and how often we have looked since whether
+    /// the window in front is on it: see `Rect::within`.
+    sized: Option<(Instant, usize)>,
     restore_at: Option<Instant>,
     turn: OneDevice,
     posture: Posture,
@@ -484,6 +487,7 @@ fn run_on<H: Host>(
         pins: HashSet::new(),
         front: Default::default(),
         fitted_for: None,
+        sized: None,
         restore_at: None,
         turn: OneDevice::default(),
         posture: Posture::Away,
@@ -718,6 +722,18 @@ impl<H: Host> Server<H> {
                 *step += 1;
                 if *step == STEPS.len() {
                     self.before = None;
+                }
+            }
+        }
+        // The phone asks for a screen as big as a window that can't get smaller
+        // (duo_stretch.dart), and the desktop leaves that where it was.
+        if let Some((since, looks)) = self.sized.as_mut().filter(|(t, i)| t.elapsed() >= Duration::from_millis(STEPS[*i])) {
+            *looks += 1;
+            self.sized = Some((*since, *looks)).filter(|(_, i)| *i < STEPS.len());
+            if let Some(w) = room.windows.iter().find(|w| w.n == front && w.moves && !w.sizes && !w.full) {
+                let to = w.rect.within(room.area);
+                if to != w.rect {
+                    desk.place(w.n, to);
                 }
             }
         }
@@ -1055,6 +1071,7 @@ impl<H: Host> Server<H> {
                 Some(match self.host.fit(w as u32, h as u32) {
                     Ok((w, h)) => {
                         self.fitted_for = Some(id);
+                        self.sized = Some((Instant::now(), 0));
                         self.restore_at = None;
                         json!({"type": "fit", "ok": true, "w": w, "h": h})
                     }
