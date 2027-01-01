@@ -62,6 +62,8 @@ for open_, own, tall in ((False, (700, 1018), 620), (False, (700, 1018), 1100), 
     print("---", name, flush=True)
     m = subprocess.Popen([sys.executable, str(here / "mixer.py"), "wide", str(tall)]); time.sleep(1.5)
     n = subprocess.Popen("notepad.exe"); time.sleep(1.5)
+    # The phone before may only just have gone, and then it is made to fill the screen.
+    u.ShowWindow(wintypes.HWND(u.FindWindowW("Notepad", None)), 9); time.sleep(.5)
     u.SetWindowPos(wintypes.HWND(u.FindWindowW("Notepad", None)), None, 60, 80, 620, 480, 0x14); time.sleep(.5)
     begun = at("TestMixer"), at("Notepad"); print("   at first", begun, flush=True)
     p = Phone(); p.send(cmd="posture", open=open_)

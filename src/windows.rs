@@ -664,6 +664,10 @@ impl Host for Windows {
                 let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
                 unsafe {
                     if !IsIconic(h).as_bool() && GetWindowPlacement(h, &mut p).is_ok() {
+                        // The phone said that it is folded before it asked for a size.
+                        if self.filled.contains(&h) {
+                            p.showCmd = SW_SHOWNORMAL.0 as u32;
+                        }
                         self.homes.push((h, p));
                     }
                 }
