@@ -119,6 +119,8 @@ pub fn new() -> Windows {
         middle: HashMap::new(),
         fit_at: None,
         bar_up: None,
+        bar_edge: true,
+        bar_called: false,
         pad: remote::Pad::default(),
         taskbar: taskbar::Taskbar::default(),
         toolbars: crate::toolbar::reader(toolbar::WindowsToolbars::start),
@@ -185,6 +187,10 @@ pub struct Windows {
     fit_at: Option<Instant>,
     /// The hidden taskbar shows, since then.
     bar_up: Option<Instant>,
+    /// The pointer is at the screen's lower edge, and somebody moved it there for
+    /// the taskbar.
+    bar_edge: bool,
+    bar_called: bool,
     pad: remote::Pad,
     taskbar: taskbar::Taskbar,
     toolbars: Sender<(Value, OnAnswer)>,
@@ -861,26 +867,36 @@ impl Host for Windows {
     }
 
     /// Windows shows a hidden taskbar for as long as an app there wants attention,
-    /// or while it has the front.
+    /// or while it has the front. Somebody who moves the pointer to the lower edge
+    /// wants it, and keeps it until the pointer leaves it.
     fn dock_stays_away(&mut self) {
         *BAR_GUARDED.lock().unwrap() = Some(Instant::now());
+        let still = unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(last_input());
+        let screen = desk::main_screen().1.rcMonitor;
+        let mut p = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut p) };
+        let edge = p.y >= screen.bottom - 1 && p.y < screen.bottom && p.x >= screen.left && p.x < screen.right;
+        if edge && !std::mem::replace(&mut self.bar_edge, edge) && still < 1000 {
+            self.bar_called = true;
+            show_bar();
+        }
+        self.bar_edge = edge;
         let Some(bar) = taskbar().filter(|b| unsafe { IsWindowVisible(b.hWnd) }.as_bool()) else { return };
         let mut r = RECT::default();
         if unsafe { GetWindowRect(bar.hWnd, &mut r) }.is_err() {
             return;
         }
-        let foot = desk::main_screen().1.rcMonitor.bottom;
-        if foot - r.top <= 8 || r.bottom - r.top > r.right - r.left {
+        if screen.bottom - r.top <= 8 || r.bottom - r.top > r.right - r.left {
             self.bar_up = None; // away, or one at a side
+            self.bar_called &= edge;
             return;
         }
         let front = unsafe { GetForegroundWindow() };
-        let mut p = POINT::default();
-        let _ = unsafe { GetCursorPos(&mut p) };
-        let still = unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(last_input());
+        let over = p.y >= r.top && p.x >= r.left && p.x < r.right;
+        self.bar_called &= over;
         // Somebody is using it, or something that came out of it.
         let used = menus::bar_wanted()
-            || still < 3000 && p.y >= r.top && p.x >= r.left && p.x < r.right
+            || over && (still < 3000 || self.bar_called)
             || BAR_PANELS.contains(&&class_name(front)[..]);
         let since = self.bar_up.filter(|_| !used).unwrap_or_else(Instant::now);
         self.bar_up = Some(since);

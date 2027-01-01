@@ -166,6 +166,9 @@ jobs:
       - name: The hidden taskbar stays away
         if: success() || failure()
         run: python windows/bar.py kill
+      - name: The hidden taskbar comes when the pointer asks for it
+        if: success() || failure()
+        run: python windows/edge.py
       - name: Borrow another program's virtual monitor
         if: success() || failure()
         run: python windows/borrowed.py
